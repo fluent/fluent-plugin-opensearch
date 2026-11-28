@@ -2402,6 +2402,33 @@ class OpenSearchOutputTest < Test::Unit::TestCase
     assert_equal(pipeline, index_cmds.first['index']['pipeline'])
   end
 
+  def test_writes_to_default_index_without_an_empty_pipeline
+    driver.configure("pipeline \"\"")
+    stub_opensearch
+    stub_opensearch_info
+    driver.run(default_tag: 'test') do
+      driver.feed(sample_record)
+    end
+    assert_false(index_cmds.first['index'].has_key?('pipeline'))
+  end
+
+  def test_writes_to_default_index_without_a_pipeline_placeholder_expanded_to_empty
+    driver.configure(Fluent::Config::Element.new(
+                       'ROOT', '', {
+                         '@type' => 'opensearch',
+                         'pipeline' => '${pname}',
+                       }, [
+                         Fluent::Config::Element.new('buffer', 'tag,pname', {}, [])
+                       ]
+                     ))
+    stub_opensearch
+    stub_opensearch_info
+    driver.run(default_tag: 'test') do
+      driver.feed(sample_record)
+    end
+    assert_false(index_cmds.first['index'].has_key?('pipeline'))
+  end
+
   def stub_opensearch_affinity_target_index_search_with_body(url="http://localhost:9200/logstash-*/_search", ids, return_body_str)
     # Note: ids used in query is unique list of ids
     stub_request(:post, url)

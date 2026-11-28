@@ -1203,7 +1203,9 @@ module Fluent::Plugin
       meta["_type".freeze] = target_type unless target_type.nil?
       meta["_alias".freeze] = target_index_alias
 
-      if @pipeline
+      # OpenSearch rejects the whole bulk request for an empty pipeline, such
+      # as a placeholder with no value in the chunk, so leave it out.
+      if @pipeline && !pipeline.empty?
         meta["pipeline".freeze] = pipeline
       end
 
