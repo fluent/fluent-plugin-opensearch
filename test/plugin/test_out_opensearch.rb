@@ -2402,31 +2402,76 @@ class OpenSearchOutputTest < Test::Unit::TestCase
     assert_equal(pipeline, index_cmds.first['index']['pipeline'])
   end
 
-  def test_writes_to_default_index_without_an_empty_pipeline
-    driver.configure("pipeline \"\"")
-    stub_opensearch
-    stub_opensearch_info
-    driver.run(default_tag: 'test') do
-      driver.feed(sample_record)
-    end
-    assert_false(index_cmds.first['index'].has_key?('pipeline'))
+  def pipeline_placeholder_config(write_operation, id_key)
+    Fluent::Config::Element.new(
+      'ROOT', '', {
+        '@type' => 'opensearch',
+        'write_operation' => write_operation,
+        'id_key' => id_key,
+        'pipeline' => '${pname}',
+      }, [
+        Fluent::Config::Element.new('buffer', 'tag,pname', {}, [])
+      ]
+    )
   end
 
-  def test_writes_to_default_index_without_a_pipeline_placeholder_expanded_to_empty
-    driver.configure(Fluent::Config::Element.new(
-                       'ROOT', '', {
-                         '@type' => 'opensearch',
-                         'pipeline' => '${pname}',
-                       }, [
-                         Fluent::Config::Element.new('buffer', 'tag,pname', {}, [])
-                       ]
-                     ))
+  def pipeline_warnings
+    driver.logs.select {|log| log.include?("[warn]") && log.include?("'pipeline'") }
+  end
+
+  data("quoted", 'pipeline ""')
+  data("no value", "pipeline")
+  data("unset environment variable", %q(pipeline "#{ENV['FLUENT_PLUGIN_OPENSEARCH_TEST_UNSET']}"))
+  def test_empty_pipeline_with_index_or_create_fails_to_start(conf)
+    ["index", "create"].each do |write_operation|
+      @driver = nil
+      error = assert_raise(Fluent::ConfigError) do
+        driver("write_operation #{write_operation}\n#{conf}")
+      end
+      assert_match(/'pipeline' is empty/, error.message)
+    end
+  end
+
+  data("update", "update")
+  data("upsert", "upsert")
+  def test_update_or_upsert_keeps_an_empty_pipeline(write_operation)
+    driver("write_operation #{write_operation}\nid_key request_id\npipeline \"\"")
     stub_opensearch
     stub_opensearch_info
     driver.run(default_tag: 'test') do
       driver.feed(sample_record)
     end
-    assert_false(index_cmds.first['index'].has_key?('pipeline'))
+    assert_equal("", index_cmds[0]["update"]["pipeline"])
+    assert_equal([], pipeline_warnings)
+  end
+
+  data("update", "update")
+  data("upsert", "upsert")
+  def test_update_or_upsert_keeps_a_pipeline_placeholder_expanded_to_empty(write_operation)
+    driver(pipeline_placeholder_config(write_operation, 'request_id'))
+    stub_opensearch
+    stub_opensearch_info
+    driver.run(default_tag: 'test') do
+      driver.feed(sample_record)
+    end
+    assert_equal("", index_cmds[0]["update"]["pipeline"])
+    assert_equal([], pipeline_warnings)
+  end
+
+  data("index", "index")
+  data("create", "create")
+  def test_index_or_create_leaves_out_a_pipeline_placeholder_expanded_to_empty_with_one_warning(write_operation)
+    driver(pipeline_placeholder_config(write_operation, 'id'))
+    stub_opensearch
+    stub_opensearch_info
+    driver.run(default_tag: 'test') do
+      driver.feed(sample_record('id' => '1'))
+      driver.feed(sample_record('id' => '2'))
+    end
+    actions = index_cmds.select {|cmd| cmd.key?(write_operation) }
+    assert_equal(2, actions.size)
+    assert(actions.none? {|cmd| cmd[write_operation].key?('pipeline') })
+    assert_equal(1, pipeline_warnings.size)
   end
 
   def stub_opensearch_affinity_target_index_search_with_body(url="http://localhost:9200/logstash-*/_search", ids, return_body_str)

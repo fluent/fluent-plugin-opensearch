@@ -18,6 +18,12 @@ module Fluent::Plugin
     # OpenSearch rejects longer `_id` values for the whole bulk request.
     MAX_ID_BYTES = 512
 
+    # A data stream leaves an empty pipeline out of the bulk request since
+    # #205, so it may start with one.
+    def empty_pipeline_fails?
+      false
+    end
+
     def configure(conf)
       super
 
