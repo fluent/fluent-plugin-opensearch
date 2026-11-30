@@ -905,10 +905,8 @@ module Fluent::Plugin
       end
       if @pipeline
         pipeline = extract_placeholders(@pipeline, chunk)
-        if pipeline.empty? && empty_pipeline_fails?
-          log.warn "'pipeline' #{@pipeline} expanded to an empty string, so the chunk is written without an ingest pipeline", chunk_id: dump_unique_id_hex(chunk.unique_id)
-          pipeline = nil
-        end
+        # write logs a warning when it sends a record without it.
+        pipeline = nil if pipeline.empty? && empty_pipeline_fails?
       else
         pipeline = nil
       end
@@ -1000,6 +998,8 @@ module Fluent::Plugin
       tag = chunk.metadata.tag
       chunk_id = dump_unique_id_hex(chunk.unique_id)
       extracted_values = expand_placeholders(chunk)
+      # expand_placeholders leaves out a pipeline that expanded to an empty string.
+      warn_empty_pipeline = !@pipeline.nil? && extracted_values.last.nil?
       host = expand_host_placeholders(chunk)
 
       affinity_target_indices = get_affinity_target_indices(chunk)
@@ -1028,6 +1028,11 @@ module Fluent::Plugin
 
           if append_record_to_messages(@write_operation, meta, header, record, bulk_message[info])
             bulk_message_count[info] += 1;
+            # Log it once per write, and only when a record is sent.
+            if warn_empty_pipeline
+              log.warn "'pipeline' #{@pipeline} expanded to an empty string, so the chunk is written without an ingest pipeline", chunk_id: chunk_id
+              warn_empty_pipeline = false
+            end
           else
             if @emit_error_for_missing_id
               raise MissingIdFieldError, "Missing '_id' field. Write operation is #{@write_operation}"

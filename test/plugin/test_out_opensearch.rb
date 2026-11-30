@@ -2474,6 +2474,18 @@ class OpenSearchOutputTest < Test::Unit::TestCase
     assert_equal(1, pipeline_warnings.size)
   end
 
+  def test_create_without_any_id_logs_no_pipeline_warning
+    driver(pipeline_placeholder_config('create', 'id'))
+    stub_opensearch
+    stub_opensearch_info
+    driver.run(default_tag: 'test') do
+      driver.feed(sample_record)
+      driver.feed(sample_record)
+    end
+    assert_not_requested(:post, "http://localhost:9200/_bulk")
+    assert_equal([], pipeline_warnings)
+  end
+
   def stub_opensearch_affinity_target_index_search_with_body(url="http://localhost:9200/logstash-*/_search", ids, return_body_str)
     # Note: ids used in query is unique list of ids
     stub_request(:post, url)
