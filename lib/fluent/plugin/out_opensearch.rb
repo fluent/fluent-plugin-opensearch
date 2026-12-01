@@ -992,6 +992,9 @@ module Fluent::Plugin
     def write(chunk)
       bulk_message_count = Hash.new { |h,k| h[k] = 0 }
       bulk_message = Hash.new { |h,k| h[k] = '' }
+      # The positions in the chunk of the records in each request, so the
+      # items of a response are matched with the records sent in it.
+      bulk_message_positions = Hash.new { |h,k| h[k] = [] }
       header = {}
       meta = {}
 
@@ -1003,7 +1006,9 @@ module Fluent::Plugin
       host = expand_host_placeholders(chunk)
 
       affinity_target_indices = get_affinity_target_indices(chunk)
+      position = -1
       chunk.msgpack_each do |time, record|
+        position += 1
         next unless record.is_a? Hash
 
         record = inject_chunk_id_to_record_if_needed(record, chunk_id)
@@ -1018,16 +1023,18 @@ module Fluent::Plugin
 
           if split_request?(bulk_message, info)
             bulk_message.each do |info, msgs|
-              send_bulk(msgs, tag, chunk, bulk_message_count[info], extracted_values, info) unless msgs.empty?
+              send_bulk(msgs, tag, chunk, bulk_message_count[info], extracted_values, info, bulk_message_positions[info]) unless msgs.empty?
               msgs.clear
               # Clear bulk_message_count for this info.
               bulk_message_count[info] = 0;
+              bulk_message_positions[info] = []
               next
             end
           end
 
           if append_record_to_messages(@write_operation, meta, header, record, bulk_message[info])
             bulk_message_count[info] += 1;
+            bulk_message_positions[info] << position
             # Log it once per write, and only when a record is sent.
             if warn_empty_pipeline
               log.warn "'pipeline' #{@pipeline} expanded to an empty string, so the chunk is written without an ingest pipeline", chunk_id: chunk_id
@@ -1048,7 +1055,7 @@ module Fluent::Plugin
       end
 
       bulk_message.each do |info, msgs|
-        send_bulk(msgs, tag, chunk, bulk_message_count[info], extracted_values, info) unless msgs.empty?
+        send_bulk(msgs, tag, chunk, bulk_message_count[info], extracted_values, info, bulk_message_positions[info]) unless msgs.empty?
         msgs.clear
       end
     end
@@ -1295,7 +1302,7 @@ module Fluent::Plugin
 
     # send_bulk given a specific bulk request, the original tag,
     # chunk, and bulk_message_count
-    def send_bulk(data, tag, chunk, bulk_message_count, extracted_values, info)
+    def send_bulk(data, tag, chunk, bulk_message_count, extracted_values, info, positions = nil)
       _logstash_prefix, _logstash_dateformat, index_name, template_name, customize_template, application_name, _pipeline  = extracted_values
       template_installation(template_name, customize_template, application_name, index_name, info.host)
 
@@ -1314,7 +1321,7 @@ module Fluent::Plugin
 
         if response['errors']
           error = Fluent::Plugin::OpenSearchErrorHandler.new(self)
-          error.handle_error(response, tag, chunk, bulk_message_count, extracted_values)
+          error.handle_error(response, tag, chunk, bulk_message_count, extracted_values, positions)
         end
       rescue RetryStreamError => e
         log.trace "router.emit_stream for retry stream doing..."

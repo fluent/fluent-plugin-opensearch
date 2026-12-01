@@ -4514,6 +4514,31 @@ class OpenSearchOutputTest < Test::Unit::TestCase
     )
   end
 
+  def test_bulk_errors_are_matched_with_the_records_of_their_request
+    driver.configure("target_index_key idx
+                      retry_tag retry")
+    stub_opensearch_info
+    # Index "a" writes its record. Index "b" rejects its first record and
+    # asks for a retry of its second one.
+    stub_request(:post, 'http://localhost:9200/_bulk').to_return do |req|
+      index = JSON.parse(req.body.split("\n").first)['index']['_index']
+      items = if index == 'a'
+                [{'index' => {'_index' => 'a', 'status' => 201}}]
+              else
+                [{'index' => {'_index' => 'b', 'status' => 400, 'error' => {'type' => 'mapper_parsing_exception', 'reason' => 'bad'}}},
+                 {'index' => {'_index' => 'b', 'status' => 503, 'error' => {'type' => 'unavailable_shards_exception', 'reason' => 'busy'}}}]
+              end
+      {status: 200, headers: {'Content-Type' => 'json'}, body: {'took' => 1, 'errors' => index != 'a', 'items' => items}.to_json}
+    end
+    driver.run(default_tag: 'test') do
+      driver.feed('idx' => 'a', 'k' => '0')
+      driver.feed('idx' => 'b', 'k' => '1')
+      driver.feed('idx' => 'b', 'k' => '2')
+    end
+    assert_equal(['1'], driver.error_events.map { |e| e[2]['k'] })
+    assert_equal(['2'], driver.events.select { |tag, _time, _record| tag == 'retry' }.map { |_tag, _time, record| record['k'] })
+  end
+
   def test_create_should_write_create_op
     driver.configure("write_operation create
                       id_key request_id")
