@@ -1410,6 +1410,14 @@ Because data streams only accept the `create` operation, a record whose `_id` al
 
 [pipeline](#pipeline) is also supported. The ingest pipeline is added to each bulk request, and placeholders in it are filled in from the chunk.
 
+### Failed items
+
+When OpenSearch rejects an item in a bulk request, the record is sent to the `@ERROR` label with the status and the error from OpenSearch. A `409` is not a failure, as described in [id_key](#id_key-1) above. The output also logs the number of failed items.
+
+These records are not retried. This includes temporary errors such as `429` and `503`. With [emit_error_label_event](#emit_error_label_event) set to `false`, they are dropped and only the log remains.
+
+If the `@ERROR` label sends records back to the same output, a record that OpenSearch always rejects is sent again forever. For example, a `400 mapper_parsing_exception` never succeeds. See [Declined logs are resubmitted forever, why?](README.Troubleshooting.md#declined-logs-are-resubmitted-forever-why).
+
 ## Configuration - AWS OpenSearch Service
 
 This settings are effective for AWS OpenSearch Service that is successor of AWS Elasticsearch service.
