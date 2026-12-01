@@ -323,6 +323,11 @@ module Fluent::Plugin
 
       raise Fluent::ConfigError, "'max_retry_putting_template' must be greater than or equal to zero." if @max_retry_putting_template < 0
       raise Fluent::ConfigError, "'max_retry_get_os_version' must be greater than or equal to zero." if @max_retry_get_os_version < 0
+      # Such a configuration cannot write anything, and writing the records
+      # without the ingest pipeline could store data that it should mask.
+      if @pipeline == "" && empty_pipeline_fails?
+        raise Fluent::ConfigError, "'pipeline' is empty. Set the name of an ingest pipeline or remove 'pipeline'."
+      end
 
       # Dump log when using host placeholders and template features at same time.
       valid_host_placeholder = placeholder?(:host_placeholder, @host)
@@ -900,10 +905,18 @@ module Fluent::Plugin
       end
       if @pipeline
         pipeline = extract_placeholders(@pipeline, chunk)
+        # write logs a warning when it sends a record without it.
+        pipeline = nil if pipeline.empty? && empty_pipeline_fails?
       else
         pipeline = nil
       end
       return logstash_prefix, logstash_dateformat, index_name, template_name, customize_template, application_name, pipeline
+    end
+
+    # OpenSearch rejects the whole bulk request when an index or create action
+    # has an empty pipeline. An update action passes it on as it is.
+    def empty_pipeline_fails?
+      @write_operation == INDEX_OP || @write_operation == CREATE_OP
     end
 
     def expand_host_placeholders(chunk)
@@ -985,6 +998,8 @@ module Fluent::Plugin
       tag = chunk.metadata.tag
       chunk_id = dump_unique_id_hex(chunk.unique_id)
       extracted_values = expand_placeholders(chunk)
+      # expand_placeholders leaves out a pipeline that expanded to an empty string.
+      warn_empty_pipeline = !@pipeline.nil? && extracted_values.last.nil?
       host = expand_host_placeholders(chunk)
 
       affinity_target_indices = get_affinity_target_indices(chunk)
@@ -1013,6 +1028,11 @@ module Fluent::Plugin
 
           if append_record_to_messages(@write_operation, meta, header, record, bulk_message[info])
             bulk_message_count[info] += 1;
+            # Log it once per write, and only when a record is sent.
+            if warn_empty_pipeline
+              log.warn "'pipeline' #{@pipeline} expanded to an empty string, so the chunk is written without an ingest pipeline", chunk_id: chunk_id
+              warn_empty_pipeline = false
+            end
           else
             if @emit_error_for_missing_id
               raise MissingIdFieldError, "Missing '_id' field. Write operation is #{@write_operation}"
@@ -1203,7 +1223,9 @@ module Fluent::Plugin
       meta["_type".freeze] = target_type unless target_type.nil?
       meta["_alias".freeze] = target_index_alias
 
-      if @pipeline
+      # expand_placeholders leaves out an empty pipeline for index and create,
+      # since OpenSearch rejects the whole bulk request for it.
+      if pipeline
         meta["pipeline".freeze] = pipeline
       end
 
