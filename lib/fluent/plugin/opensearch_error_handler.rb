@@ -37,6 +37,7 @@ class Fluent::Plugin::OpenSearchErrorHandler
   class OpenSearchSubmitMismatch < Fluent::UnrecoverableError; end
   class OpenSearchRequestAbortError < Fluent::UnrecoverableError; end
   class OpenSearchError < StandardError; end
+  class RouterUnavailableError < StandardError; end
 
   def initialize(plugin)
     @plugin = plugin
@@ -72,11 +73,8 @@ class Fluent::Plugin::OpenSearchErrorHandler
 
   def emit_error_event(tag, time, record, error)
     router = @plugin.router
-    if router
-      router.emit_error_event(tag, time, record, error)
-    else
-      @plugin.log.warn("could not emit an error event because the router is not available", tag: tag, error: error)
-    end
+    raise RouterUnavailableError, "cannot emit an error event because the router is not available" unless router
+    router.emit_error_event(tag, time, record, error)
   end
 
   # positions are the positions in the chunk of the records that were sent
