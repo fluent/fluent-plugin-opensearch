@@ -1410,6 +1410,14 @@ Because data streams only accept the `create` operation, a record whose `_id` al
 
 [pipeline](#pipeline) is also supported. The ingest pipeline is added to each bulk request, and placeholders in it are filled in from the chunk.
 
+### Failed items
+
+When OpenSearch rejects an item in a bulk request, the record is sent to the `@ERROR` label. The status and the error from OpenSearch are not added to the record. Fluentd logs them in a `send an error event to @ERROR` warning. Without an `@ERROR` label, Fluentd logs the record and the error in a `dump an error event` warning and drops the record. A `409` is not a failure, as described in [id_key](#id_key-1) above. The output also logs the number of failed items.
+
+These records are not retried, even when the item fails with a temporary status such as `429` or `503`. If the whole bulk request fails, for example with an HTTP `503` or a connection error, the chunk is retried as usual. With [emit_error_label_event](#emit_error_label_event) set to `false`, failed items are dropped after the output logs their count.
+
+If the `@ERROR` label sends records back to the same output, a record that is always rejected is sent again forever. For example, a value that does not match the field mapping fails with `400 mapper_parsing_exception` every time. An invalid `_id` described in [id_key](#id_key-1) is rejected by the output itself and loops in the same way. Buffer retry settings such as `retry_max_times` do not stop this, because each resend is a new event. To avoid this, send the `@ERROR` records to another output, such as a file.
+
 ## Configuration - AWS OpenSearch Service
 
 This settings are effective for AWS OpenSearch Service that is successor of AWS Elasticsearch service.
