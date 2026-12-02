@@ -278,7 +278,7 @@ module Fluent::Plugin
 
     def append_record_to_messages(op, meta, header, record, msgs)
       header[CREATE_OP] = meta
-      append_action_and_body(msgs, header, record)
+      append_action_and_body(msgs, header) { record }
       msgs
     end
 

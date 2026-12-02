@@ -826,26 +826,29 @@ module Fluent::Plugin
       when UPDATE_OP, UPSERT_OP
         if meta.has_key?(ID_FIELD)
           header[UPDATE_OP] = meta
-          append_action_and_body(msgs, header, update_body(record, op))
+          append_action_and_body(msgs, header) { update_body(record, op) }
           return true
         end
       when CREATE_OP
         if meta.has_key?(ID_FIELD)
           header[CREATE_OP] = meta
-          append_action_and_body(msgs, header, record)
+          append_action_and_body(msgs, header) { record }
           return true
         end
       when INDEX_OP
         header[INDEX_OP] = meta
-        append_action_and_body(msgs, header, record)
+        append_action_and_body(msgs, header) { record }
         return true
       end
       return false
     end
 
-    def append_action_and_body(msgs, header, body)
+    # The body comes from a block, so it is built after the action line is
+    # dumped. update_body removes remove_keys_on_update_key from the record, and
+    # a record whose action line raises has to reach @ERROR with that key.
+    def append_action_and_body(msgs, header)
       action = @dump_proc.call(header)
-      body = @dump_proc.call(body)
+      body = @dump_proc.call(yield)
       msgs << action << BODY_DELIMITER << body << BODY_DELIMITER
     end
 
