@@ -86,9 +86,7 @@ class Fluent::Plugin::OpenSearchErrorHandler
     header = {}
     affinity_target_indices = @plugin.get_affinity_target_indices(chunk)
     positions = positions&.to_set
-    position = -1
-    chunk.msgpack_each do |time, rawrecord|
-      position += 1
+    chunk.enum_for(:msgpack_each).with_index do |(time, rawrecord), position|
       bulk_message = ''
       next if positions && !positions.include?(position)
       next unless rawrecord.is_a? Hash

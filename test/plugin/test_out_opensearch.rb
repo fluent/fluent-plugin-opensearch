@@ -4539,6 +4539,34 @@ class OpenSearchOutputTest < Test::Unit::TestCase
     assert_equal(['2'], driver.events.select { |tag, _time, _record| tag == 'retry' }.map { |_tag, _time, record| record['k'] })
   end
 
+  def test_bulk_errors_are_matched_with_the_records_of_their_request_after_a_split
+    driver.configure("index_name test
+                      bulk_message_request_threshold 1
+                      retry_tag retry")
+    stub_opensearch_info
+    # Each record is sent in its own request. The second record is rejected,
+    # and a retry is asked for the third one.
+    stub_request(:post, 'http://localhost:9200/_bulk').to_return do |req|
+      k = JSON.parse(req.body.split("\n")[1])['k']
+      item = case k
+             when '1'
+               {'index' => {'_index' => 'test', 'status' => 400, 'error' => {'type' => 'mapper_parsing_exception', 'reason' => 'bad'}}}
+             when '2'
+               {'index' => {'_index' => 'test', 'status' => 503, 'error' => {'type' => 'unavailable_shards_exception', 'reason' => 'busy'}}}
+             else
+               {'index' => {'_index' => 'test', 'status' => 201}}
+             end
+      {status: 200, headers: {'Content-Type' => 'json'}, body: {'took' => 1, 'errors' => k != '0', 'items' => [item]}.to_json}
+    end
+    driver.run(default_tag: 'test') do
+      driver.feed('k' => '0')
+      driver.feed('k' => '1')
+      driver.feed('k' => '2')
+    end
+    assert_equal(['1'], driver.error_events.map { |e| e[2]['k'] })
+    assert_equal(['2'], driver.events.select { |tag, _time, _record| tag == 'retry' }.map { |_tag, _time, record| record['k'] })
+  end
+
   def test_create_should_write_create_op
     driver.configure("write_operation create
                       id_key request_id")

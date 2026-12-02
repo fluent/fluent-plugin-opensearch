@@ -990,7 +990,6 @@ module Fluent::Plugin
     end
 
     def write(chunk)
-      bulk_message_count = Hash.new { |h,k| h[k] = 0 }
       bulk_message = Hash.new { |h,k| h[k] = '' }
       # The positions in the chunk of the records in each request, so the
       # items of a response are matched with the records sent in it.
@@ -1006,9 +1005,8 @@ module Fluent::Plugin
       host = expand_host_placeholders(chunk)
 
       affinity_target_indices = get_affinity_target_indices(chunk)
-      position = -1
-      chunk.msgpack_each do |time, record|
-        position += 1
+      # msgpack_each returns nil without a block, so it needs enum_for.
+      chunk.enum_for(:msgpack_each).with_index do |(time, record), position|
         next unless record.is_a? Hash
 
         record = inject_chunk_id_to_record_if_needed(record, chunk_id)
@@ -1023,17 +1021,15 @@ module Fluent::Plugin
 
           if split_request?(bulk_message, info)
             bulk_message.each do |info, msgs|
-              send_bulk(msgs, tag, chunk, bulk_message_count[info], extracted_values, info, bulk_message_positions[info]) unless msgs.empty?
+              send_bulk(msgs, tag, chunk, bulk_message_positions[info].size, extracted_values, info, bulk_message_positions[info]) unless msgs.empty?
               msgs.clear
-              # Clear bulk_message_count for this info.
-              bulk_message_count[info] = 0;
+              # Clear bulk_message_positions for this info.
               bulk_message_positions[info] = []
               next
             end
           end
 
           if append_record_to_messages(@write_operation, meta, header, record, bulk_message[info])
-            bulk_message_count[info] += 1;
             bulk_message_positions[info] << position
             # Log it once per write, and only when a record is sent.
             if warn_empty_pipeline
@@ -1055,7 +1051,7 @@ module Fluent::Plugin
       end
 
       bulk_message.each do |info, msgs|
-        send_bulk(msgs, tag, chunk, bulk_message_count[info], extracted_values, info, bulk_message_positions[info]) unless msgs.empty?
+        send_bulk(msgs, tag, chunk, bulk_message_positions[info].size, extracted_values, info, bulk_message_positions[info]) unless msgs.empty?
         msgs.clear
       end
     end
