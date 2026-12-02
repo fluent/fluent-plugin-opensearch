@@ -1,6 +1,7 @@
 ## Changelog [[tags]](https://github.com/fluent/fluent-plugin-opensearch/tags)
 
 ### [Unreleased]
+ - error handler: raise a clear `RouterUnavailableError` instead of `NoMethodError` when the router is unavailable after shutdown, so the chunk is still retried
 
 ### 1.1.8
  - `out_opensearch`: limit what a host placeholder can expand to (#192)
