@@ -24,6 +24,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+require 'set'
 require 'fluent/event'
 require 'fluent/error'
 require_relative 'opensearch_constants'
@@ -69,7 +70,9 @@ class Fluent::Plugin::OpenSearchErrorHandler
     !!@plugin.emit_error_label_event
   end
 
-  def handle_error(response, tag, chunk, bulk_message_count, extracted_values)
+  # positions are the positions in the chunk of the records that were sent
+  # in this request. Without them, the request had every record of the chunk.
+  def handle_error(response, tag, chunk, bulk_message_count, extracted_values, positions = nil)
     items = response['items']
     if items.nil? || !items.is_a?(Array)
       raise OpenSearchVersionMismatch, "The response format was unrecognized: #{response}"
@@ -82,8 +85,10 @@ class Fluent::Plugin::OpenSearchErrorHandler
     meta = {}
     header = {}
     affinity_target_indices = @plugin.get_affinity_target_indices(chunk)
-    chunk.msgpack_each do |time, rawrecord|
+    positions = positions&.to_set
+    chunk.enum_for(:msgpack_each).with_index do |(time, rawrecord), position|
       bulk_message = ''
+      next if positions && !positions.include?(position)
       next unless rawrecord.is_a? Hash
       begin
         # we need a deep copy for process_message to alter
