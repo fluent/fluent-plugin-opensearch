@@ -1187,8 +1187,6 @@ Alternatively, consider using [fluent-plugin-forest](https://github.com/tagomori
 </match>
 ```
 
-And yet another option is described in Dynamic Configuration section.
-
 **Note**: If you use or evaluate Fluentd v0.14, you can use builtin placeholders. In more detail, please refer to [Placeholders](#placeholders) section.
 
 ### Placeholders
