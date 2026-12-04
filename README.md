@@ -77,13 +77,11 @@ Send your logs to OpenSearch (and search them with OpenSearch Dashboards maybe?)
   + [validate_client_version](#validate-client-version)
   + [unrecoverable_error_types](#unrecoverable-error-types)
   + [unrecoverable_record_types](#unrecoverable-record-types)
-  + [emit_error_label_event](#emit-error-label-event)
+  + [emit_error_label_event](#emit_error_label_event)
   + [verify os version at startup](#verify_os_version_at_startup)
   + [default_opensearch_version](#default_opensearch_version)
   + [custom_headers](#custom_headers)
-  + [api_key](#api_key)
   + [Not seeing a config you need?](#not-seeing-a-config-you-need)
-  + [Dynamic configuration](#dynamic-configuration)
   + [Placeholders](#placeholders)
   + [Multi workers](#multi-workers)
   + [log_os_400_reason](#log_os_400_reason)
@@ -1188,8 +1186,6 @@ Alternatively, consider using [fluent-plugin-forest](https://github.com/tagomori
   </template>
 </match>
 ```
-
-And yet another option is described in Dynamic Configuration section.
 
 **Note**: If you use or evaluate Fluentd v0.14, you can use builtin placeholders. In more detail, please refer to [Placeholders](#placeholders) section.
 
