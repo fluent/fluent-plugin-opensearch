@@ -914,6 +914,22 @@ class OpenSearchOutputDataStreamTest < Test::Unit::TestCase
     assert_equal 'bad', driver.error_events[0][2]['message']
   end
 
+  def test_record_that_cannot_be_dumped_leaves_no_action_line
+    stub_default
+    stub_bulk_feed
+    driver(id_key_conf('request_id'))
+    # Without the oj gem, JSON.generate raises on a string that is not valid UTF-8.
+    driver.instance.instance_variable_set(:@dump_proc, JSON.method(:generate))
+    driver.run(default_tag: 'test') do
+      driver.feed({'message' => 'a', 'request_id' => '1'})
+      driver.feed({'message' => "\xff".dup.force_encoding('UTF-8'), 'request_id' => '2'})
+      driver.feed({'message' => 'c', 'request_id' => '3'})
+    end
+    assert_equal 2, @bulk_records
+    assert_equal ['1', '3'], index_cmds.each_slice(2).map { |action, _body| action['create']['_id'] }
+    assert_equal ['2'], driver.error_events.map { |e| e[2]['request_id'] }
+  end
+
   def test_invalid_id_values_do_not_block_valid_records
     stub_default
     stub_bulk_feed

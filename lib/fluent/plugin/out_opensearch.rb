@@ -819,29 +819,37 @@ module Fluent::Plugin
     #
     # returns 'true' if record was appended to the bulk message
     #         and 'false' otherwise
+    # Both lines are built before either is added, so a record whose body
+    # raises leaves no action line without a body in the bulk request.
     def append_record_to_messages(op, meta, header, record, msgs)
       case op
       when UPDATE_OP, UPSERT_OP
         if meta.has_key?(ID_FIELD)
           header[UPDATE_OP] = meta
-          msgs << @dump_proc.call(header) << BODY_DELIMITER
-          msgs << @dump_proc.call(update_body(record, op)) << BODY_DELIMITER
+          append_action_and_body(msgs, header) { update_body(record, op) }
           return true
         end
       when CREATE_OP
         if meta.has_key?(ID_FIELD)
           header[CREATE_OP] = meta
-          msgs << @dump_proc.call(header) << BODY_DELIMITER
-          msgs << @dump_proc.call(record) << BODY_DELIMITER
+          append_action_and_body(msgs, header) { record }
           return true
         end
       when INDEX_OP
         header[INDEX_OP] = meta
-        msgs << @dump_proc.call(header) << BODY_DELIMITER
-        msgs << @dump_proc.call(record) << BODY_DELIMITER
+        append_action_and_body(msgs, header) { record }
         return true
       end
       return false
+    end
+
+    # The body comes from a block, so it is built after the action line is
+    # dumped. update_body removes remove_keys_on_update_key from the record, and
+    # a record whose action line raises has to reach @ERROR with that key.
+    def append_action_and_body(msgs, header)
+      action = @dump_proc.call(header)
+      body = @dump_proc.call(yield)
+      msgs << action << BODY_DELIMITER << body << BODY_DELIMITER
     end
 
     def update_body(record, op)

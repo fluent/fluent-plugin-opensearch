@@ -4567,6 +4567,54 @@ class OpenSearchOutputTest < Test::Unit::TestCase
     assert_equal(['2'], driver.events.select { |tag, _time, _record| tag == 'retry' }.map { |_tag, _time, record| record['k'] })
   end
 
+  def test_record_whose_body_raises_leaves_no_action_line
+    driver.configure("write_operation upsert
+                      id_key id
+                      remove_keys_on_update_key skip")
+    stub_opensearch
+    stub_opensearch_info
+    driver.run(default_tag: 'test') do
+      driver.feed("id" => 1, "msg" => "a")
+      driver.feed("id" => 2, "msg" => "b", "skip" => "msg, foo")
+      driver.feed("id" => 3, "msg" => "c")
+    end
+    assert_equal([1, 3], index_cmds.each_slice(2).map { |action, _body| action["update"]["_id"] })
+    assert_equal([2], driver.error_events.map { |e| e[2]["id"] })
+  end
+
+  data("index" => "write_operation index",
+       "create" => "write_operation create\nid_key id")
+  def test_record_that_cannot_be_dumped_leaves_no_action_line(config)
+    driver.configure(config)
+    stub_opensearch
+    stub_opensearch_info
+    # Without the oj gem, JSON.generate raises on a string that is not valid UTF-8.
+    driver.instance.instance_variable_set(:@dump_proc, JSON.method(:generate))
+    driver.run(default_tag: 'test') do
+      driver.feed("id" => 1, "msg" => "a")
+      driver.feed("id" => 2, "msg" => "\xff".dup.force_encoding('UTF-8'))
+      driver.feed("id" => 3, "msg" => "c")
+    end
+    assert_equal([1, 3], index_cmds.each_slice(2).map { |_action, body| body["id"] })
+    assert_equal([2], driver.error_events.map { |e| e[2]["id"] })
+  end
+
+  def test_record_whose_header_raises_keeps_remove_keys_on_update_key
+    driver.configure("write_operation upsert
+                      id_key id
+                      remove_keys_on_update_key skip")
+    stub_opensearch
+    stub_opensearch_info
+    driver.instance.instance_variable_set(:@dump_proc, JSON.method(:generate))
+    driver.run(default_tag: 'test') do
+      driver.feed("id" => 1, "msg" => "a")
+      driver.feed("id" => "\xff".dup.force_encoding('UTF-8'), "msg" => "b", "skip" => ["msg"])
+      driver.feed("id" => 3, "msg" => "c")
+    end
+    assert_equal([1, 3], index_cmds.each_slice(2).map { |action, _body| action["update"]["_id"] })
+    assert_equal([["msg"]], driver.error_events.map { |e| e[2]["skip"] })
+  end
+
   def test_create_should_write_create_op
     driver.configure("write_operation create
                       id_key request_id")
