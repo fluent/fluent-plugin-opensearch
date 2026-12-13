@@ -37,7 +37,7 @@ class Fluent::Plugin::OpenSearchErrorHandler
   class OpenSearchSubmitMismatch < Fluent::UnrecoverableError; end
   class OpenSearchRequestAbortError < Fluent::UnrecoverableError; end
   class OpenSearchError < StandardError; end
-  class RouterUnavailableError < StandardError; end
+  class RouterUnavailableError < NoMethodError; end
 
   def initialize(plugin)
     @plugin = plugin

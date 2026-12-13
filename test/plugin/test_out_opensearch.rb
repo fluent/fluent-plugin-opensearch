@@ -4738,6 +4738,21 @@ class OpenSearchOutputTest < Test::Unit::TestCase
     end
   end
 
+  def test_ignore_exception_for_no_method_error_without_router
+    d = driver('ignore_exceptions ["NoMethodError"]')
+    stub_opensearch_info
+    stub_opensearch_bad_argument
+    d.instance.define_singleton_method(:router) { nil }
+
+    d.run(default_tag: 'test') do
+      d.feed(sample_record)
+      d.feed(sample_record)
+    end
+
+    assert(d.logs.any? { |line| line.include?("Exception ignored in tag test:") })
+    assert(d.logs.any? { |line| line.include?("error_class=Fluent::Plugin::OpenSearchOutput::UnrecoverableRequestFailure") })
+  end
+
   def test_ignore_excetion_handles_appropriate_ones
     driver.configure('ignore_exceptions ["Faraday::ConnectionFailed"]')
     stub_opensearch_unavailable
