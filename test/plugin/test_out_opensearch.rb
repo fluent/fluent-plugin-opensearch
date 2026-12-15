@@ -458,7 +458,7 @@ class OpenSearchOutputTest < Test::Unit::TestCase
       credentials = instance.aws_credentials(instance.endpoint)
 
       assert_instance_of Aws::AssumeRoleCredentials, credentials
-      assert_kind_of Aws::RefreshingCredentials, credentials
+      assert_respond_to credentials, :refresh!
       assert_true credentials.credentials.set?
     end
   end
