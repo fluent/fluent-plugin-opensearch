@@ -181,7 +181,7 @@ module Fluent::Plugin
       tag = chunk.metadata.tag
       records = []
       invalid_records = []
-      chunk.msgpack_each do |time, record|
+      chunk.enum_for(:msgpack_each).with_index do |(time, record), position|
         next unless record.is_a? Hash
         begin
           if record.has_key?(TIMESTAMP_FIELD)
@@ -206,7 +206,7 @@ module Fluent::Plugin
             @remove_keys.each { |key| record.delete(key) }
           end
           bulk_message = append_record_to_messages(CREATE_OP, meta, headers, record, bulk_message)
-          records << [time, record]
+          records << [time, record, position]
         rescue => e
           next unless emit_error_label_event?
           if @pipeline
@@ -240,9 +240,12 @@ module Fluent::Plugin
           duplicate_count = response['items'].count { |item| item.values.first['status'] == 409 }
           log.debug "Skipped #{duplicate_count} duplicate item(s) in Data Stream: #{data_stream_name}" if duplicate_count > 0
           log.error "Could not bulk insert to Data Stream: #{data_stream_name}, #{failed_count} item(s) failed." if failed_count > 0
+          retryable = response['items'].zip(records).select { |item, record| record && retryable_item?(item) }
+          retry_positions = retryable.map { |_item, (_time, _record, position)| position }
+          emit_retry_stream(tag, chunk, retry_positions) unless retry_positions.empty?
           if emit_error_label_event?
             response['items'].each_with_index do |item, idx|
-              next unless failed_item?(item)
+              next if !failed_item?(item) || retryable_item?(item)
               status = item.values.first['status']
               time, record = records[idx]
               next if record.nil?
@@ -262,6 +265,30 @@ module Fluent::Plugin
     def failed_item?(item)
       status = item.values.first['status']
       status >= 300 && status != 409
+    end
+
+    # A 5xx status is a temporary failure, such as 503 unavailable_shards_exception. The types
+    # that the user or the defaults set as unrecoverable are not retried.
+    def retryable_item?(item)
+      result = item.values.first
+      error = result['error']
+      type = error['type'] if error.is_a?(Hash)
+      result['status'] >= 500 &&
+        !@unrecoverable_error_types.include?(type) && !@unrecoverable_record_types.include?(type)
+    end
+
+    # Emits the records at the positions in the chunk again, like the regular output. It reads
+    # them from the chunk, because write has changed its copies (`remove_keys` for example).
+    def emit_retry_stream(tag, chunk, positions)
+      raise RetryStreamEmitFailure, "buffer is full." unless retry_stream_retryable?
+
+      positions = positions.to_set
+      retry_stream = Fluent::MultiEventStream.new
+      chunk.enum_for(:msgpack_each).with_index do |(time, record), position|
+        retry_stream.add(time, record) if positions.include?(position)
+      end
+      log.debug "Retrying #{positions.size} item(s) in Data Stream"
+      router.emit_stream(@retry_tag || tag, retry_stream)
     end
 
     # Rejects `_id` values that OpenSearch fails for the whole bulk request, so one bad record

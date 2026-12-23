@@ -1098,5 +1098,78 @@ class OpenSearchOutputDataStreamTest < Test::Unit::TestCase
     assert_not_nil error_log, "Expected summary error log even when emit_error_label_event is false"
   end
 
+  # Feeds one record for each bulk item and returns what the output emits for
+  # retry and what it sends to @ERROR.
+  def run_with_failed_items(items, options = {})
+    stub_default
+    stub_request(:post, "http://localhost:9200/foo/_bulk").to_return(
+      status: 200,
+      body: { 'errors' => true, 'items' => items.map { |item| { 'create' => item } } }.to_json,
+      headers: { 'Content-Type' => 'application/json' }
+    )
+    d = driver(config_element(
+      'ROOT', '', {
+        '@type' => OPENSEARCH_DATA_STREAM_TYPE,
+        'data_stream_name' => 'foo',
+        'data_stream_template_name' => 'foo_tpl'
+      }.merge(options)))
+    retried = []
+    errors = []
+    flexmock(d.instance.router).should_receive(:emit_stream).and_return { |tag, es|
+      es.each { |_time, record| retried << [tag, record] }
+    }
+    flexmock(d.instance.router).should_receive(:emit_error_event).and_return { |_tag, _time, record, _e|
+      errors << record['message']
+    }
+    d.run(default_tag: 'test') do
+      items.each_index { |i| d.feed(event_time, { 'message' => i, 'id' => "id#{i}" }) }
+    end
+    [retried, errors]
+  end
+
+  UNAVAILABLE_ITEM = { 'status' => 503, 'error' => { 'type' => 'unavailable_shards_exception' } }
+
+  def test_bulk_error_retries_only_temporarily_failed_records
+    retried, errors = run_with_failed_items([
+      { 'status' => 201 },
+      UNAVAILABLE_ITEM,
+      { 'status' => 400, 'error' => { 'type' => 'mapper_parsing_exception' } },
+      { 'status' => 429, 'error' => { 'type' => 'rejected_execution_exception' } },
+      { 'status' => 500, 'error' => { 'type' => 'out_of_memory_error' } }
+    ])
+    assert_equal [['test', { 'message' => 1, 'id' => 'id1' }]], retried
+    assert_equal [2, 3, 4], errors
+  end
+
+  def test_bulk_error_retries_the_record_as_it_was_received
+    retried, = run_with_failed_items([UNAVAILABLE_ITEM], 'id_key' => 'id', 'remove_keys' => 'id', 'include_tag_key' => 'true')
+    assert_equal [['test', { 'message' => 0, 'id' => 'id0' }]], retried
+  end
+
+  def test_bulk_error_retries_with_retry_tag
+    retried, = run_with_failed_items([UNAVAILABLE_ITEM], 'retry_tag' => 'retry_ds')
+    assert_equal ['retry_ds'], retried.map(&:first)
+  end
+
+  def test_bulk_error_retries_without_error_label_events
+    retried, errors = run_with_failed_items([UNAVAILABLE_ITEM, { 'status' => 400 }], 'emit_error_label_event' => 'false')
+    assert_equal 1, retried.size
+    assert_equal [], errors
+  end
+
+  def test_bulk_error_keeps_the_chunk_when_the_buffer_is_full
+    stub_default
+    driver(config_element(
+      'ROOT', '', {
+        '@type' => OPENSEARCH_DATA_STREAM_TYPE,
+        'data_stream_name' => 'foo',
+        'data_stream_template_name' => 'foo_tpl'
+      }))
+    flexmock(driver.instance).should_receive(:retry_stream_retryable?).and_return(false)
+    assert_raise(Fluent::Plugin::OpenSearchOutput::RecoverableRequestFailure) do
+      run_with_failed_items([UNAVAILABLE_ITEM])
+    end
+  end
+
 end
 
