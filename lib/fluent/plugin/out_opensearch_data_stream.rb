@@ -30,14 +30,27 @@ module Fluent::Plugin
       super
       @item_retry_mutex = Mutex.new
       @item_retry_count = 0
+      @item_retry_stop_timeout = 10
     end
 
     # Fluentd stops every plugin before it shuts down the first one. Let the running retries end
-    # here, so that their items still reach the outputs in @ERROR.
+    # here, so that their items still reach the outputs in @ERROR. The wait has a limit, because an
+    # emit to a full buffer with `overflow_action block` may not end until that output stops too.
     def stop
       super
-      sleep 0.05 until @item_retry_mutex.synchronize { @item_retry_count.zero? }
+      deadline = Fluent::Clock.now + @item_retry_stop_timeout
+      sleep 0.05 until item_retries_finished? || Fluent::Clock.now >= deadline
       self
+    end
+
+    # Every plugin is stopped here, so a blocked emit fails and this wait ends.
+    def before_shutdown
+      sleep 0.05 until item_retries_finished?
+      super
+    end
+
+    def item_retries_finished?
+      @item_retry_mutex.synchronize { @item_retry_count.zero? }
     end
 
     def configure(conf)

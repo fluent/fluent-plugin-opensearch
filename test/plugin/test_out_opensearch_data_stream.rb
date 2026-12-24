@@ -1266,4 +1266,30 @@ class OpenSearchOutputDataStreamTest < Test::Unit::TestCase
     assert_equal [[0, 'status 503']], errors
   end
 
+  def test_bulk_error_stop_does_not_wait_forever_for_a_blocked_error_event
+    blocked = Queue.new
+    release = Queue.new
+    stopping = nil
+    run_with_bulk_responses(1, bulk_response(UNAVAILABLE_ITEM), wait: false) do |plugin, _requests|
+      plugin.instance_variable_set(:@item_retry_stop_timeout, 0.5)
+      # Like an output in @ERROR with a full buffer and `overflow_action block`.
+      router = flexmock('router')
+      router.should_receive(:emit_error_event).and_return { blocked << true; release.pop }
+      plugin.define_singleton_method(:router) { router }
+      stopping = Thread.new do
+        blocked.pop
+        stop_ended = !Thread.new { plugin.stop }.join(10).nil?
+        before_shutdown = Thread.new { plugin.before_shutdown }
+        waited = before_shutdown.join(0.5).nil?
+        release << true
+        before_shutdown.join
+        [stop_ended, waited, plugin.stopped? && plugin.before_shutdown?]
+      end
+    end
+    stop_ended, waited, called_super = stopping.value
+    assert_true stop_ended, 'stop must return while the emit is blocked'
+    assert_true waited, 'before_shutdown must wait until the emit ends'
+    assert_true called_super
+  end
+
 end
