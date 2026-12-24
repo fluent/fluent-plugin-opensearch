@@ -1195,6 +1195,26 @@ class OpenSearchOutputDataStreamTest < Test::Unit::TestCase
     assert_equal [[1, 'status 503']], errors
   end
 
+  def test_bulk_error_sends_item_to_error_label_when_the_retry_responses_have_no_items
+    requests, errors = run_with_bulk_responses(
+      2,
+      bulk_response(CREATED_ITEM, UNAVAILABLE_ITEM),
+      { status: 200, body: '{}', headers: { 'Content-Type' => 'application/json' } },
+      wait: false
+    )
+    assert_equal [[0, 1], [1], [1], [1]], requests
+    assert_equal [[1, 'status 503']], errors
+  end
+
+  def test_bulk_error_sends_item_to_error_label_when_the_retried_items_have_no_status
+    no_status = { 'error' => { 'type' => 'unavailable_shards_exception' } }
+    requests, errors = run_with_bulk_responses(
+      2, bulk_response(CREATED_ITEM, UNAVAILABLE_ITEM), bulk_response(no_status), wait: false
+    )
+    assert_equal [[0, 1], [1], [1], [1]], requests
+    assert_equal [[1, 'status 503']], errors
+  end
+
   def test_bulk_error_does_not_retry_unrecoverable_types
     requests, errors = run_with_bulk_responses(
       1, bulk_response(UNAVAILABLE_ITEM), options: { 'unrecoverable_record_types' => '["unavailable_shards_exception"]' }
@@ -1225,7 +1245,7 @@ class OpenSearchOutputDataStreamTest < Test::Unit::TestCase
     assert_operator(Fluent::Clock.now - started, :<, 30)
   end
 
-  def test_bulk_error_retry_ends_before_the_output_shuts_down
+  def test_bulk_error_retry_ends_before_the_output_stops
     entered = Queue.new
     release = Queue.new
     plugin = nil
@@ -1235,14 +1255,14 @@ class OpenSearchOutputDataStreamTest < Test::Unit::TestCase
       flexmock(plugin).should_receive(:wait_for_item_retry).and_return { entered << true; release.pop; false }
       stopping = Thread.new do
         entered.pop
-        waiting = Thread.new { plugin.before_shutdown }
+        waiting = Thread.new { plugin.stop }
         waited = waiting.join(0.5).nil?
         release << true
         waiting.join
         waited
       end
     end
-    assert_true stopping.value, 'before_shutdown must wait for the retry'
+    assert_true stopping.value, 'stop must wait for the retry'
     assert_equal [[0, 'status 503']], errors
   end
 

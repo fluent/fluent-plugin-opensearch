@@ -32,11 +32,12 @@ module Fluent::Plugin
       @item_retry_count = 0
     end
 
-    # Fluentd shuts down the outputs in @ERROR after this output. Let the running retries end
-    # first, so that their items still reach @ERROR.
-    def before_shutdown
-      sleep 0.05 until @item_retry_mutex.synchronize { @item_retry_count.zero? }
+    # Fluentd stops every plugin before it shuts down the first one. Let the running retries end
+    # here, so that their items still reach the outputs in @ERROR.
+    def stop
       super
+      sleep 0.05 until @item_retry_mutex.synchronize { @item_retry_count.zero? }
+      self
     end
 
     def configure(conf)
@@ -301,16 +302,14 @@ module Fluent::Plugin
 
         begin
           body = failed.map { |_item, (_time, _record, offset, size)| params[:body].byteslice(offset, size) }.join
-          response = client(host).bulk(params.merge(body: body))
-          return unless response['errors']
-          items = response['items']
-          raise "#{items.size} item(s) in the response for #{failed.size} record(s)" if items.size != failed.size
+          items = client(host).bulk(params.merge(body: body))['items']
+          raise "the response does not have #{failed.size} item(s)" unless items.is_a?(Array) && items.size == failed.size
+          still_failed = items.zip(failed.map(&:last)).select { |new_item, _record| failed_item?(new_item) }
         rescue => e
           log.warn "Could not retry item(s) in Data Stream: #{data_stream_name}", error: e
           next
         end
 
-        still_failed = items.zip(failed.map(&:last)).select { |new_item, _record| failed_item?(new_item) }
         failed, permanent = still_failed.partition { |new_item, _record| retryable_item?(new_item) }
         report_failed_items(tag, data_stream_name, permanent)
         return if failed.empty?
