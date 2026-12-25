@@ -1245,7 +1245,7 @@ class OpenSearchOutputDataStreamTest < Test::Unit::TestCase
     assert_operator(Fluent::Clock.now - started, :<, 30)
   end
 
-  def test_bulk_error_retry_ends_before_the_output_stops
+  def test_bulk_error_before_shutdown_waits_for_the_retry
     entered = Queue.new
     release = Queue.new
     plugin = nil
@@ -1255,14 +1255,14 @@ class OpenSearchOutputDataStreamTest < Test::Unit::TestCase
       flexmock(plugin).should_receive(:wait_for_item_retry).and_return { entered << true; release.pop; false }
       stopping = Thread.new do
         entered.pop
-        waiting = Thread.new { plugin.stop }
+        waiting = Thread.new { plugin.before_shutdown }
         waited = waiting.join(0.5).nil?
         release << true
         waiting.join
         waited
       end
     end
-    assert_true stopping.value, 'stop must wait for the retry'
+    assert_true stopping.value, 'before_shutdown must wait for the retry'
     assert_equal [[0, 'status 503']], errors
   end
 
@@ -1271,7 +1271,6 @@ class OpenSearchOutputDataStreamTest < Test::Unit::TestCase
     release = Queue.new
     stopping = nil
     run_with_bulk_responses(1, bulk_response(UNAVAILABLE_ITEM), wait: false) do |plugin, _requests|
-      plugin.instance_variable_set(:@item_retry_stop_timeout, 0.5)
       # Like an output in @ERROR with a full buffer and `overflow_action block`.
       router = flexmock('router')
       router.should_receive(:emit_error_event).and_return { blocked << true; release.pop }
