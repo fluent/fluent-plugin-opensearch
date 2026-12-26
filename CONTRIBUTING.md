@@ -22,3 +22,4 @@ Here are some things that would increase a chance that your patch is accepted:
 * Write tests
 * Run tests before sending pull request with `bundle exec rake test`
 * Write [a good commit message](https://tbaggery.com/2008/04/19/a-note-about-git-commit-messages.html)
+* Sign off every commit with `git commit -s` to agree to the [DCO](https://developercertificate.org/)
