@@ -1,6 +1,6 @@
 ## Index
 
-* [Installation](#installation)
+* [Installation](README.md#installation)
 * [Usage](#usage)
 * [Configuration](#configuration)
   + [host](#host)
@@ -16,7 +16,7 @@
   + [reload_on_failure](#reload_on_failure)
   + [resurrect_after](#resurrect_after)
   + [with_transporter_log](#with_transporter_log)
-  + [emit_error_label_event](#emit-error-label-event)
+  + [emit_error_label_event](#emit_error_label_event)
   + [Client/host certificate options](#clienthost-certificate-options)
   + [sniffer_class_name](#sniffer-class-name)
   + [custom_headers](#custom_headers)
