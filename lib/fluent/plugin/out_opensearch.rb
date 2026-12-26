@@ -228,6 +228,36 @@ module Fluent::Plugin
       super
       # `configure` already builds clients, so this cannot wait until then.
       @client_mutex = Mutex.new
+      @running_writes_mutex = Mutex.new
+      @running_writes = {}
+    end
+
+    # Let the running writes end before this output shuts down. Fluentd sets the router to nil after
+    # that, and an output that saves the records of @ERROR can shut down too. Do not wait in `stop`,
+    # because a blocked emit can need the stop of its output to end. Wait after `super`, which flushes
+    # the buffer, and only for the writes that run then, because the flush threads can start new ones
+    # until the output shuts down.
+    def before_shutdown
+      super
+      writes = @running_writes_mutex.synchronize { @running_writes.values }
+      sleep 0.05 until @running_writes_mutex.synchronize { (@running_writes.values & writes).empty? }
+    end
+
+    def start_write
+      @running_writes_mutex.synchronize { @running_writes[Thread.current] = Object.new }
+    end
+
+    def end_write
+      @running_writes_mutex.synchronize { @running_writes.delete(Thread.current) }
+    end
+
+    # before_shutdown must not wait for the time between the retries of a template, because it can be
+    # many minutes, and the other outputs would shut down only after it.
+    def wait_for_retry(seconds)
+      running = end_write
+      sleep seconds
+    ensure
+      start_write if running
     end
 
     ######################################################################################################
@@ -998,6 +1028,7 @@ module Fluent::Plugin
     end
 
     def write(chunk)
+      start_write
       bulk_message = Hash.new { |h,k| h[k] = '' }
       # The positions in the chunk of the records in each request, so the
       # items of a response are matched with the records sent in it.
@@ -1062,6 +1093,8 @@ module Fluent::Plugin
         send_bulk(msgs, tag, chunk, bulk_message_positions[info].size, extracted_values, info, bulk_message_positions[info]) unless msgs.empty?
         msgs.clear
       end
+    ensure
+      end_write
     end
 
     def target_index_affinity_enabled?()

@@ -26,24 +26,6 @@ module Fluent::Plugin
       false
     end
 
-    def initialize
-      super
-      @item_retry_mutex = Mutex.new
-      @item_retry_count = 0
-    end
-
-    # Let the running retries end before this output shuts down. An output that saves the records of
-    # @ERROR can miss them if it shuts down earlier. Do not wait in `stop`, because that delays the
-    # stop of the other plugins, and a blocked emit can need the stop of its output to end.
-    def before_shutdown
-      sleep 0.05 until item_retries_finished?
-      super
-    end
-
-    def item_retries_finished?
-      @item_retry_mutex.synchronize { @item_retry_count.zero? }
-    end
-
     def configure(conf)
       super
 
@@ -180,6 +162,7 @@ module Fluent::Plugin
     end
 
     def write(chunk)
+      start_write
       data_stream_name = @data_stream_name
       data_stream_template_name = @data_stream_template_name
       host = nil
@@ -268,6 +251,8 @@ module Fluent::Plugin
       rescue => e
         raise RecoverableRequestFailure, "could not push logs to OpenSearch cluster (#{data_stream_name}): #{e.message}"
       end
+    ensure
+      end_write
     end
 
     # Data streams only accept `create`, so a 409 means a document with the same `_id` was
@@ -297,7 +282,6 @@ module Fluent::Plugin
     # try and is not raised, because Fluentd would send the whole chunk again, with the records
     # that are already indexed.
     def retry_items(tag, data_stream_name, host, params, failed)
-      @item_retry_mutex.synchronize { @item_retry_count += 1 }
       ITEM_RETRY_WAITS.each do |seconds|
         item = failed.first.first
         log.warn "Retrying #{failed.size} item(s) in Data Stream: #{data_stream_name}, for example " \
@@ -319,8 +303,6 @@ module Fluent::Plugin
         return if failed.empty?
       end
       report_failed_items(tag, data_stream_name, failed)
-    ensure
-      @item_retry_mutex.synchronize { @item_retry_count -= 1 }
     end
 
     # Returns false as soon as Fluentd stops. The items must not wait any longer then.
