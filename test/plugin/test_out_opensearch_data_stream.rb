@@ -1098,5 +1098,197 @@ class OpenSearchOutputDataStreamTest < Test::Unit::TestCase
     assert_not_nil error_log, "Expected summary error log even when emit_error_label_event is false"
   end
 
-end
+  CREATED_ITEM = { 'status' => 201 }
+  UNAVAILABLE_ITEM = { 'status' => 503, 'error' => { 'type' => 'unavailable_shards_exception' } }
 
+  def bulk_response(*items)
+    {
+      status: 200,
+      body: { 'errors' => items.any? { |item| item['error'] }, 'items' => items.map { |item| { 'create' => item } } }.to_json,
+      headers: { 'Content-Type' => 'application/json' }
+    }
+  end
+
+  # Feeds records and answers each bulk request with the next response. The last response
+  # repeats. Returns the messages in each bulk request, and the messages that go to @ERROR.
+  def run_with_bulk_responses(record_count, *responses, options: {}, wait: true)
+    stub_default
+    requests = []
+    stub_request(:post, "http://localhost:9200/foo/_bulk").with { |req|
+      requests << req.body.lines.each_slice(2).map { |_action, body| JSON.parse(body)['message'] }
+    }.to_return(*responses)
+    d = driver(config_element(
+      'ROOT', '', {
+        '@type' => OPENSEARCH_DATA_STREAM_TYPE,
+        'data_stream_name' => 'foo',
+        'data_stream_template_name' => 'foo_tpl'
+      }.merge(options)))
+    flexmock(d.instance).should_receive(:wait_for_item_retry).and_return(true) unless wait
+    flexmock(d.instance.router).should_receive(:emit_stream).never
+    errors = []
+    flexmock(d.instance.router).should_receive(:emit_error_event).and_return { |_tag, _time, record, e|
+      errors << [record['message'], e.message[/status \d+/]]
+    }
+    yield d.instance, requests if block_given?
+    d.run(default_tag: 'test') do
+      record_count.times { |i| d.feed(event_time, { 'message' => i }) }
+    end
+    [requests, errors]
+  end
+
+  def test_bulk_error_retries_only_temporarily_failed_items
+    requests, errors = run_with_bulk_responses(
+      5,
+      bulk_response(
+        CREATED_ITEM,
+        UNAVAILABLE_ITEM,
+        { 'status' => 400, 'error' => { 'type' => 'mapper_parsing_exception' } },
+        { 'status' => 429, 'error' => { 'type' => 'rejected_execution_exception' } },
+        { 'status' => 500, 'error' => { 'type' => 'fail_processor_exception' } }
+      ),
+      bulk_response(CREATED_ITEM)
+    )
+    assert_equal [[0, 1, 2, 3, 4], [1]], requests
+    assert_equal [[2, 'status 400'], [3, 'status 429'], [4, 'status 500']], errors
+    assert_equal 1, driver.logs.count { |l| l.include?('[warn]') && l.include?('Retrying 1 item(s) in Data Stream: foo') }
+    assert(driver.logs.any? { |l| l.include?('status 503: unavailable_shards_exception') })
+  end
+
+  def test_bulk_error_sends_item_to_error_label_once_after_the_last_retry
+    requests, errors = run_with_bulk_responses(2, bulk_response(CREATED_ITEM, UNAVAILABLE_ITEM), bulk_response(UNAVAILABLE_ITEM), wait: false)
+    assert_equal [[0, 1], [1], [1], [1]], requests
+    assert_equal [[1, 'status 503']], errors
+  end
+
+  def test_bulk_error_drops_item_after_the_last_retry_without_error_label_events
+    requests, errors = run_with_bulk_responses(1, bulk_response(UNAVAILABLE_ITEM), options: { 'emit_error_label_event' => 'false' }, wait: false)
+    assert_equal [[0]] * 4, requests
+    assert_equal [], errors
+    assert(driver.logs.any? { |l| l.include?('Could not bulk insert to Data Stream: foo, 1 item(s) failed.') })
+  end
+
+  def test_bulk_error_handles_a_new_status_of_a_retried_item
+    requests, errors = run_with_bulk_responses(
+      3,
+      bulk_response(UNAVAILABLE_ITEM, UNAVAILABLE_ITEM, UNAVAILABLE_ITEM),
+      bulk_response({ 'status' => 409, 'error' => { 'type' => 'version_conflict_engine_exception' } },
+                    { 'status' => 400, 'error' => { 'type' => 'mapper_parsing_exception' } },
+                    UNAVAILABLE_ITEM),
+      bulk_response(CREATED_ITEM),
+      wait: false
+    )
+    assert_equal [[0, 1, 2], [0, 1, 2], [2]], requests
+    assert_equal [[1, 'status 400']], errors
+  end
+
+  def test_bulk_error_does_not_send_the_chunk_again_when_a_retry_request_fails
+    requests, errors = run_with_bulk_responses(
+      2, bulk_response(CREATED_ITEM, UNAVAILABLE_ITEM), { status: 503, body: 'unavailable' }, bulk_response(CREATED_ITEM), wait: false
+    )
+    assert_equal [[0, 1], [1], [1]], requests
+    assert_equal [], errors
+  end
+
+  def test_bulk_error_sends_item_to_error_label_when_every_retry_request_fails
+    requests, errors = run_with_bulk_responses(2, bulk_response(CREATED_ITEM, UNAVAILABLE_ITEM), { status: 503, body: 'unavailable' }, wait: false)
+    assert_equal [[0, 1], [1], [1], [1]], requests
+    assert_equal [[1, 'status 503']], errors
+  end
+
+  def test_bulk_error_sends_item_to_error_label_when_the_retry_responses_have_no_items
+    requests, errors = run_with_bulk_responses(
+      2,
+      bulk_response(CREATED_ITEM, UNAVAILABLE_ITEM),
+      { status: 200, body: '{}', headers: { 'Content-Type' => 'application/json' } },
+      wait: false
+    )
+    assert_equal [[0, 1], [1], [1], [1]], requests
+    assert_equal [[1, 'status 503']], errors
+  end
+
+  def test_bulk_error_sends_item_to_error_label_when_the_retried_items_have_no_status
+    no_status = { 'error' => { 'type' => 'unavailable_shards_exception' } }
+    requests, errors = run_with_bulk_responses(
+      2, bulk_response(CREATED_ITEM, UNAVAILABLE_ITEM), bulk_response(no_status), wait: false
+    )
+    assert_equal [[0, 1], [1], [1], [1]], requests
+    assert_equal [[1, 'status 503']], errors
+  end
+
+  def test_bulk_error_does_not_retry_unrecoverable_types
+    requests, errors = run_with_bulk_responses(
+      1, bulk_response(UNAVAILABLE_ITEM), options: { 'unrecoverable_record_types' => '["unavailable_shards_exception"]' }
+    )
+    assert_equal [[0]], requests
+    assert_equal [[0, 'status 503']], errors
+  end
+
+  def test_bulk_error_does_not_retry_when_fluentd_is_stopping
+    requests, errors = run_with_bulk_responses(1, bulk_response(UNAVAILABLE_ITEM)) do |plugin, _requests|
+      flexmock(plugin).should_receive(:stopped?).and_return(true)
+    end
+    assert_equal [[0]], requests
+    assert_equal [[0, 'status 503']], errors
+  end
+
+  def test_bulk_error_stops_waiting_when_fluentd_stops
+    started = Fluent::Clock.now
+    requests, errors = run_with_bulk_responses(1, bulk_response(UNAVAILABLE_ITEM)) do |plugin, _requests|
+      # Fluentd stops after the first request, during the first wait.
+      plugin.define_singleton_method(:wait_for_item_retry) do |_seconds|
+        define_singleton_method(:stopped?) { true }
+        super(60)
+      end
+    end
+    assert_equal [[0]], requests
+    assert_equal [[0, 'status 503']], errors
+    assert_operator(Fluent::Clock.now - started, :<, 30)
+  end
+
+  def test_bulk_error_before_shutdown_waits_for_the_retry
+    entered = Queue.new
+    release = Queue.new
+    plugin = nil
+    stopping = nil
+    _, errors = run_with_bulk_responses(1, bulk_response(UNAVAILABLE_ITEM)) do |instance, _requests|
+      plugin = instance
+      flexmock(plugin).should_receive(:wait_for_item_retry).and_return { entered << true; release.pop; false }
+      stopping = Thread.new do
+        entered.pop
+        waiting = Thread.new { plugin.before_shutdown }
+        waited = waiting.join(0.5).nil?
+        release << true
+        waiting.join
+        waited
+      end
+    end
+    assert_true stopping.value, 'before_shutdown must wait for the retry'
+    assert_equal [[0, 'status 503']], errors
+  end
+
+  def test_bulk_error_stop_does_not_wait_forever_for_a_blocked_error_event
+    blocked = Queue.new
+    release = Queue.new
+    stopping = nil
+    run_with_bulk_responses(1, bulk_response(UNAVAILABLE_ITEM), wait: false) do |plugin, _requests|
+      # Like an output in @ERROR with a full buffer and `overflow_action block`.
+      router = flexmock('router')
+      router.should_receive(:emit_error_event).and_return { blocked << true; release.pop }
+      plugin.define_singleton_method(:router) { router }
+      stopping = Thread.new do
+        blocked.pop
+        stop_ended = !Thread.new { plugin.stop }.join(10).nil?
+        before_shutdown = Thread.new { plugin.before_shutdown }
+        waited = before_shutdown.join(0.5).nil?
+        release << true
+        before_shutdown.join
+        [stop_ended, waited, plugin.stopped? && plugin.before_shutdown?]
+      end
+    end
+    stop_ended, waited, called_super = stopping.value
+    assert_true stop_ended, 'stop must return while the emit is blocked'
+    assert_true waited, 'before_shutdown must wait until the emit ends'
+    assert_true called_super
+  end
+
+end

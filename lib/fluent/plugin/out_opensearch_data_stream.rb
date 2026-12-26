@@ -17,11 +17,31 @@ module Fluent::Plugin
     INVALID_CHARACTERS = ["\\", "/", "*", "?", "\"", "<", ">", "|", " ", ",", "#", ":"]
     # OpenSearch rejects longer `_id` values for the whole bulk request.
     MAX_ID_BYTES = 512
+    # Seconds to wait before each time that write sends temporarily failed items again.
+    ITEM_RETRY_WAITS = [0.5, 1, 2]
 
     # A data stream leaves an empty pipeline out of the bulk request since
     # #205, so it may start with one.
     def empty_pipeline_fails?
       false
+    end
+
+    def initialize
+      super
+      @item_retry_mutex = Mutex.new
+      @item_retry_count = 0
+    end
+
+    # Let the running retries end before this output shuts down. An output that saves the records of
+    # @ERROR can miss them if it shuts down earlier. Do not wait in `stop`, because that delays the
+    # stop of the other plugins, and a blocked emit can need the stop of its output to end.
+    def before_shutdown
+      sleep 0.05 until item_retries_finished?
+      super
+    end
+
+    def item_retries_finished?
+      @item_retry_mutex.synchronize { @item_retry_count.zero? }
     end
 
     def configure(conf)
@@ -205,8 +225,9 @@ module Fluent::Plugin
           if @remove_keys
             @remove_keys.each { |key| record.delete(key) }
           end
+          offset = bulk_message.bytesize
           bulk_message = append_record_to_messages(CREATE_OP, meta, headers, record, bulk_message)
-          records << [time, record]
+          records << [time, record, offset, bulk_message.bytesize - offset]
         rescue => e
           next unless emit_error_label_event?
           if @pipeline
@@ -236,20 +257,13 @@ module Fluent::Plugin
       begin
         response = client(host).bulk(params)
         if response['errors']
-          failed_count = response['items'].count { |item| failed_item?(item) }
           duplicate_count = response['items'].count { |item| item.values.first['status'] == 409 }
           log.debug "Skipped #{duplicate_count} duplicate item(s) in Data Stream: #{data_stream_name}" if duplicate_count > 0
-          log.error "Could not bulk insert to Data Stream: #{data_stream_name}, #{failed_count} item(s) failed." if failed_count > 0
-          if emit_error_label_event?
-            response['items'].each_with_index do |item, idx|
-              next unless failed_item?(item)
-              status = item.values.first['status']
-              time, record = records[idx]
-              next if record.nil?
-              error_info = item.values.first['error']
-              router.emit_error_event(tag, time, record, RuntimeError.new("status #{status}: #{error_info}"))
-            end
-          end
+          failed = response['items'].zip(records).select { |item, _record| failed_item?(item) }
+          temporary, permanent = failed.partition { |item, record| record && !stopped? && retryable_item?(item) }
+          # Fluentd can stop during the retries, so the other failed items must not wait.
+          report_failed_items(tag, data_stream_name, permanent)
+          retry_items(tag, data_stream_name, host, params, temporary) unless temporary.empty?
         end
       rescue => e
         raise RecoverableRequestFailure, "could not push logs to OpenSearch cluster (#{data_stream_name}): #{e.message}"
@@ -262,6 +276,71 @@ module Fluent::Plugin
     def failed_item?(item)
       status = item.values.first['status']
       status >= 300 && status != 409
+    end
+
+    # A 503 status is usually temporary, such as unavailable_shards_exception. A 500 can be
+    # permanent, for example when a `fail` or `dissect` ingest processor rejects the document.
+    # The types that the user or the defaults set as unrecoverable are not retried.
+    def retryable_item?(item)
+      result = item.values.first
+      type = item_error_type(item)
+      result['status'] == 503 &&
+        !@unrecoverable_error_types.include?(type) && !@unrecoverable_record_types.include?(type)
+    end
+
+    def item_error_type(item)
+      error = item.values.first['error']
+      error.is_a?(Hash) ? error['type'] : error
+    end
+
+    # Sends only the failed items again, a limited number of times. A failed request counts as one
+    # try and is not raised, because Fluentd would send the whole chunk again, with the records
+    # that are already indexed.
+    def retry_items(tag, data_stream_name, host, params, failed)
+      @item_retry_mutex.synchronize { @item_retry_count += 1 }
+      ITEM_RETRY_WAITS.each do |seconds|
+        item = failed.first.first
+        log.warn "Retrying #{failed.size} item(s) in Data Stream: #{data_stream_name}, for example " \
+                 "status #{item.values.first['status']}: #{item_error_type(item)}"
+        break unless wait_for_item_retry(seconds)
+
+        begin
+          body = failed.map { |_item, (_time, _record, offset, size)| params[:body].byteslice(offset, size) }.join
+          items = client(host).bulk(params.merge(body: body))['items']
+          raise "the response does not have #{failed.size} item(s)" unless items.is_a?(Array) && items.size == failed.size
+          still_failed = items.zip(failed.map(&:last)).select { |new_item, _record| failed_item?(new_item) }
+        rescue => e
+          log.warn "Could not retry item(s) in Data Stream: #{data_stream_name}", error: e
+          next
+        end
+
+        failed, permanent = still_failed.partition { |new_item, _record| retryable_item?(new_item) }
+        report_failed_items(tag, data_stream_name, permanent)
+        return if failed.empty?
+      end
+      report_failed_items(tag, data_stream_name, failed)
+    ensure
+      @item_retry_mutex.synchronize { @item_retry_count -= 1 }
+    end
+
+    # Returns false as soon as Fluentd stops. The items must not wait any longer then.
+    def wait_for_item_retry(seconds)
+      deadline = Fluent::Clock.now + seconds
+      sleep 0.05 until stopped? || Fluent::Clock.now >= deadline
+      !stopped?
+    end
+
+    def report_failed_items(tag, data_stream_name, failed)
+      return if failed.empty?
+
+      log.error "Could not bulk insert to Data Stream: #{data_stream_name}, #{failed.size} item(s) failed."
+      return unless emit_error_label_event?
+
+      failed.each do |item, (time, record)|
+        next if record.nil?
+        result = item.values.first
+        router.emit_error_event(tag, time, record, RuntimeError.new("status #{result['status']}: #{result['error']}"))
+      end
     end
 
     # Rejects `_id` values that OpenSearch fails for the whole bulk request, so one bad record
