@@ -245,9 +245,6 @@ module Fluent::Plugin
       timer_execute(:in_opensearch_timer, @interval, repeat: @repeat, &method(:run))
     end
 
-    # We might be able to use
-    # Fluent::Parser::TimeParser, but it doesn't quite do what we want - if gives
-    # [sec,nsec] where as we want something we can call `strftime` on...
     def create_time_parser
       if @timestamp_key_format
         begin
@@ -281,12 +278,12 @@ module Fluent::Plugin
     end
 
     def parse_time(value, event_time, tag)
-      @timestamp_parser.call(value)
+      Fluent::EventTime.from_time(@timestamp_parser.call(value))
     rescue => e
       emit_error_label_event do
         router.emit_error_event(@timestamp_parse_error_tag, Fluent::Engine.now, {'tag' => tag, 'time' => event_time, 'format' => @timestamp_key_format, 'value' => value}, e)
       end
-      return Time.at(event_time).to_time
+      event_time
     end
 
     def client(host = nil)
