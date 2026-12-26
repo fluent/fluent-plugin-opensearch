@@ -17,7 +17,7 @@ This file is for AI coding agents (Claude Code, Cursor, Codex, Copilot, ...) wor
 - Run all tests: `bundle exec rake test`. This takes several minutes.
 - Run one file: `bundle exec ruby -Ilib -Itest test/plugin/test_out_opensearch_data_stream.rb`. Add `--name=/pattern/` to run only the matching tests.
 - The tests need no OpenSearch server. WebMock blocks real connections, so stub every HTTP request.
-- Do not invent parameters. Check the `config_param` and `config_section` declarations under `lib/`. The README files still list some removed parameters.
+- Do not invent parameters. Check the `config_param` and `config_section` declarations under `lib/`. If a README file differs from the code, follow the code and report the difference.
 
 ## Conventions
 
