@@ -390,8 +390,8 @@ OpenSearch Input plugin and OpenSearch output plugin can combine to transfer rec
   host transferred-cluster.local
   port 9200
   index_name ${$.@metadata._index}
-  id_key ${$.@metadata._id} # This parameter is needed for prevent duplicated records.
-  <buffer tag, $.@metadata._index, $.@metadata._id>
+  id_key $.@metadata._id # This parameter is needed for prevent duplicated records.
+  <buffer tag, $.@metadata._index>
     @type memory # should use file buffer for preventing chunk lost
   </buffer>
 </match>

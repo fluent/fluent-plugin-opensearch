@@ -104,12 +104,13 @@ Opensearch GenID plugin can handle record contents differing with the following 
 ```aconf
 <filter the.awesome.your.routing.tag>
   @type opensearch_genid
+  use_record_as_seed true
   use_entire_record true
   hash_type sha1
   hash_id_key _hash
   separator _
-  inc_time_as_key true
-  inc_tag_as_key true
+  include_time_in_seed true
+  include_tag_in_seed true
 </filter>
 ```
 
