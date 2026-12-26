@@ -90,7 +90,7 @@ module Fluent::OpenSearchIndexTemplate
       if retries < max_retries
         retries += 1
         wait_seconds = 2**retries
-        sleep wait_seconds
+        wait_for_retry(wait_seconds)
         log.warn "Could not communicate to OpenSearch, resetting connection and trying again. #{e.message}"
         log.warn "Remaining retry: #{max_retries - retries}. Retry to communicate after #{wait_seconds} second(s)."
         retry

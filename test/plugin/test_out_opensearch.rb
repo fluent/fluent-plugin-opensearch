@@ -4539,6 +4539,102 @@ class OpenSearchOutputTest < Test::Unit::TestCase
     assert_equal(['2'], driver.events.select { |tag, _time, _record| tag == 'retry' }.map { |_tag, _time, record| record['k'] })
   end
 
+  # Runs a write of two rejected records until it is blocked at the given step. Then yields the
+  # plugin, the queue that releases the write and the emitted records. Returns the result of the block.
+  def with_blocked_write(blocked_at)
+    driver.configure("index_name test")
+    stub_opensearch_info
+    entered = Queue.new
+    release = Queue.new
+    block = -> { entered << true; release.pop }
+    item = {'index' => {'_index' => 'test', 'status' => 400, 'error' => {'type' => 'mapper_parsing_exception', 'reason' => 'bad'}}}
+    stub_request(:post, 'http://localhost:9200/_bulk').to_return do |_req|
+      block.call if blocked_at == :request
+      {:status => 200, :headers => {'Content-Type' => 'json'}, :body => {'errors' => true, 'items' => [item, item]}.to_json}
+    end
+    errors = []
+    router = flexmock('router')
+    router.should_receive(:emit_error_event).and_return do |_tag, _time, record, _e|
+      block.call if blocked_at == :emit && errors.empty?
+      errors << record['k']
+    end
+    driver.instance.define_singleton_method(:router) { router }
+    retrying = nil
+    driver.instance.define_singleton_method(:template_installation) do |*_args|
+      retry_operate(1) do
+        block.call if blocked_at == :template
+        if blocked_at == :template_retry && retrying.nil?
+          retrying = Thread.current
+          raise Timeout::Error
+        end
+      end
+    end
+    driver.instance.define_singleton_method(:sleep) { |seconds| Thread.current == retrying ? block.call : super(seconds) }
+    stopping = Thread.new do
+      entered.pop
+      yield driver.instance, release, errors
+    end
+    driver.run(default_tag: 'test') do
+      driver.feed('k' => '1')
+      driver.feed('k' => '2')
+    end
+    stopping.value
+  end
+
+  # The router is set to nil in after_shutdown, so before_shutdown must wait until every failed record is emitted.
+  data('a template request' => :template, 'a bulk request' => :request, 'the error events' => :emit)
+  def test_before_shutdown_waits_for(blocked_at)
+    waited, emitted = with_blocked_write(blocked_at) do |plugin, release, errors|
+      before_shutdown = Thread.new { plugin.before_shutdown; errors.dup }
+      waited = before_shutdown.join(0.5).nil?
+      release << true
+      [waited, before_shutdown.value]
+    end
+    assert_true waited, 'before_shutdown must wait for the write'
+    assert_equal ['1', '2'], emitted
+  end
+
+  def test_before_shutdown_waits_for_a_write_that_the_flush_at_shutdown_starts
+    order = []
+    with_blocked_write(:emit) do |plugin, release, _errors|
+      # The chunk is still written when force_flush returns.
+      started = Queue.new
+      finish = Queue.new
+      plugin.define_singleton_method(:force_flush) do
+        Thread.new { start_write; started << true; finish.pop; order << :write; end_write }
+        started.pop
+      end
+      before_shutdown = Thread.new { plugin.before_shutdown; order << :before_shutdown }
+      release << true
+      before_shutdown.join(0.5)
+      finish << true
+      before_shutdown.join
+    end
+    assert_equal [:write, :before_shutdown], order
+  end
+
+  def test_before_shutdown_does_not_wait_for_writes_that_start_later
+    ended = with_blocked_write(:emit) do |plugin, release, _errors|
+      before_shutdown = Thread.new { plugin.before_shutdown }
+      before_shutdown.join(0.5)
+      plugin.start_write
+      release << true
+      ended = !before_shutdown.join(10).nil?
+      plugin.end_write
+      ended
+    end
+    assert_true ended, 'before_shutdown must end while another write runs'
+  end
+
+  def test_before_shutdown_does_not_wait_for_a_template_retry
+    ended = with_blocked_write(:template_retry) do |plugin, release, _errors|
+      ended = !Thread.new { plugin.before_shutdown }.join(10).nil?
+      release << true
+      ended
+    end
+    assert_true ended, 'before_shutdown must end while the template is retried'
+  end
+
   def test_bulk_errors_are_matched_with_the_records_of_their_request_after_a_split
     driver.configure("index_name test
                       bulk_message_request_threshold 1

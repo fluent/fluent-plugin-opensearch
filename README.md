@@ -1140,6 +1140,8 @@ When using the followin configuration, OpenSearch plugin will cut error events o
 emit_error_label_event false
 ```
 
+When Fluentd stops, the output waits for the writes that are running, so that their failed records still reach the `@ERROR` label. The stop takes longer when an output or a filter in `@ERROR` is slow.
+
 ### verify_os_version_at_startup
 
 Because OpenSearch plugin will ought to change behavior each of OpenSearch major versions.
