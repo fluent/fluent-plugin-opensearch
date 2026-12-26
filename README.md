@@ -1663,7 +1663,7 @@ See [Troubleshooting document](README.Troubleshooting.md)
 
 ## Contact
 
-If you have a question, [open an Issue](https://github.com/fluent/fluent-plugin-opensearch/issues).
+If you have a question, please ask it in [Fluentd Discussions](https://github.com/fluent/fluentd/discussions). If you find a bug, [open an issue](https://github.com/fluent/fluent-plugin-opensearch/issues).
 
 ## Contributing
 
