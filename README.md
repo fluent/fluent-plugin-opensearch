@@ -30,7 +30,6 @@ Send your logs to OpenSearch (and search them with OpenSearch Dashboards maybe?)
   + [utc_index](#utc_index)
   + [suppress_type_name](#suppress_type_name)
   + [target_index_key](#target_index_key)
-  + [target_type_key](#target_type_key)
   + [target_index_affinity](#target_index_affinity)
   + [template_name](#template_name)
   + [template_file](#template_file)
@@ -38,7 +37,6 @@ Send your logs to OpenSearch (and search them with OpenSearch Dashboards maybe?)
   + [customize_template](#customize_template)
   + [index_date_pattern](#index_date_pattern)
   + [application_name](#application_name)
-  + [index_prefix](#index_prefix)
   + [templates](#templates)
   + [max_retry_putting_template](#max_retry_putting_template)
   + [fail_on_putting_template_retry_exceed](#fail_on_putting_template_retry_exceed)
@@ -60,7 +58,6 @@ Send your logs to OpenSearch (and search them with OpenSearch Dashboards maybe?)
   + [time_parse_error_tag](#time_parse_error_tag)
   + [reconnect_on_error](#reconnect_on_error)
   + [with_transporter_log](#with_transporter_log)
-  + [content_type](#content_type)
   + [include_index_in_url](#include_index_in_url)
   + [http_backend](#http_backend)
   + [http_backend_excon_nonblock](#http_backend_excon_nonblock)
@@ -131,8 +128,6 @@ In your Fluentd configuration, use `@type opensearch`. Additional configuration 
   index_name fluentd
 </match>
 ```
-
-NOTE: `type_name` parameter is fixed value and cannot change and configure from `_doc` value for OpenSearch 1.
 
 ### Index templates
 
@@ -400,10 +395,6 @@ The output would be
 
 and this record will be written to the specified index (`logstash-2014.12.19`) rather than `fallback`.
 
-### target_type_key
-
-Similar to `target_index_key` config, find the type name to write to in the record under this key (or nested record). If key not found in record - fallback to `type_name` (default "fluentd").
-
 ### target_index_affinity
 
 Enable plugin to dynamically select logstash time based target index in update/upsert operations based on already indexed data rather than current time of indexing.
@@ -521,10 +512,6 @@ If empty string(`""`) is specified in `index_date_pattern`, index date pattern i
 OpenSearch plugin just creates <`target_index`-`application_name`-000001> rollover index instead of <`target_index`-`application_name`-`{index_date_pattern}`-000001>.
 
 If [customize_template](#customize_template) is set, then this parameter will be in effect otherwise ignored.
-
-### index_prefix
-
-This parameter is marked as obsoleted.
 
 ### application_name
 
@@ -843,17 +830,6 @@ We recommend to set this true if you start to debug this plugin.
 
 ```
 with_transporter_log true
-```
-
-### content_type
-
-With `content_type application/x-ndjson`, opensearch plugin adds `application/x-ndjson` as `Content-Type` in payload.
-
-Default value is `application/json` which is default Content-Type of OpenSearch requests.
-If you will not use template, it recommends to set `content_type application/x-ndjson`.
-
-```
-content_type application/x-ndjson
 ```
 
 ### include_index_in_url
@@ -1389,7 +1365,7 @@ This parameter is mandatory for `opensearch_data_stream`.
 
 You can specify an existing matching index template for the data stream. If not present, it creates a new matching index template.
 
-Default value is `data_stream_name`.
+Default value is the value of `data_stream_name` followed by `_template`. For example, it is `foo_template` when `data_stream_name` is `foo`.
 
 ### id_key
 
