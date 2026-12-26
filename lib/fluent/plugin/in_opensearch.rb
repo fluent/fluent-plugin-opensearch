@@ -245,9 +245,6 @@ module Fluent::Plugin
       timer_execute(:in_opensearch_timer, @interval, repeat: @repeat, &method(:run))
     end
 
-    # We might be able to use
-    # Fluent::Parser::TimeParser, but it doesn't quite do what we want - if gives
-    # [sec,nsec] where as we want something we can call `strftime` on...
     def create_time_parser
       if @timestamp_key_format
         begin
