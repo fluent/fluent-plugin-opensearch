@@ -457,7 +457,7 @@ class OpenSearchInputTest < Test::Unit::TestCase
     event = driver.events.map {|e| e.last}.last
     time = driver.events.map {|e| e[1]}.last
     expected_time = event_time("2019-11-14T16:45:10.559841000+09:00")
-    assert_equal expected_time.to_time, time.to_time
+    assert_equal_event_time expected_time, time
     assert_equal expected, event
   end
 
@@ -478,7 +478,7 @@ class OpenSearchInputTest < Test::Unit::TestCase
     event = driver.events.map {|e| e.last}.last
     time = driver.events.map {|e| e[1]}.last
     expected_time = event_time("2019-11-14T16:45:10.559841000+09:00")
-    assert_equal expected_time.to_time, time.to_time
+    assert_equal_event_time expected_time, time
     assert_equal expected, event
   end
 
