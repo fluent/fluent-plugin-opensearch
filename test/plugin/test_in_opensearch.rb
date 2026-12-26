@@ -485,6 +485,7 @@ class OpenSearchInputTest < Test::Unit::TestCase
     assert_equal "opensearch_plugin.input.time.error", tag
     assert_equal "raw.opensearch", record["tag"]
     assert_equal "not a time", record["value"]
+    assert_equal_event_time record["time"], driver.events.first[1]
     assert_kind_of ArgumentError, error
   end
 
