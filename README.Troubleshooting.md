@@ -181,7 +181,6 @@ Sometimes users write Fluentd configuration like this:
   @type opensearch
   host localhost
   port 9200
-  type_name fluentd
   logstash_format true
   time_key @timestamp
   include_timestamp true
@@ -218,7 +217,6 @@ The following configuration uses concrete tag route:
   @type opensearch
   host localhost
   port 9200
-  type_name fluentd
   logstash_format true
   time_key @timestamp
   include_timestamp true
@@ -243,7 +241,6 @@ The following configuration uses label:
     @type opensearch
     host localhost
     port 9200
-    type_name fluentd
     logstash_format true
     time_key @timestamp
     include_timestamp true
