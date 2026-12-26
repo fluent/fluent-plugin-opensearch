@@ -91,6 +91,16 @@ class OpenSearchInputTest < Test::Unit::TestCase
     }.to_json
   end
 
+  def stub_search_with_unparsable_timestamp
+    response = JSON.parse(sample_response)
+    hits = response["hits"]["hits"]
+    hits.unshift(hits.first.merge("_source"=>{"message"=>"Hi from Fluentd!", "@timestamp"=>"not a time"}))
+    stub_request(@http_method, "http://localhost:9200/fluentd/_search?scroll=1m&size=1000").
+      with(body: "{\"sort\":[\"_doc\"]}").
+      to_return(status: 200, body: response.to_json,
+                headers: {'Content-Type' => 'application/json'})
+  end
+
   def sample_scroll_response
     {
       "_scroll_id"=>"WomkoUKG0QPB679Ulo6TqQgh3pIGRUmrl9qXXGK3EeiQh9rbYNasTkspZQcJ01uz",
@@ -459,6 +469,37 @@ class OpenSearchInputTest < Test::Unit::TestCase
     expected_time = event_time("2019-11-14T16:45:10.559841000+09:00")
     assert_equal expected_time.to_time, time.to_time
     assert_equal expected, event
+  end
+
+  def test_emit_with_unparsable_timestamp
+    stub_search_with_unparsable_timestamp
+    stub_elastic_info
+
+    driver(CONFIG + %[parse_timestamp true])
+    driver.run(expect_emits: 1, timeout: 10)
+
+    assert_equal ["not a time", "2019-11-14T16:45:10.559841000+09:00"],
+                 driver.events.map {|e| e.last["@timestamp"]}
+    assert_equal 1, driver.error_events.size
+    tag, _time, record, error = driver.error_events.first
+    assert_equal "opensearch_plugin.input.time.error", tag
+    assert_equal "raw.opensearch", record["tag"]
+    assert_equal "not a time", record["value"]
+    assert_kind_of ArgumentError, error
+  end
+
+  def test_emit_with_unparsable_timestamp_and_emit_error_label_event_false
+    stub_search_with_unparsable_timestamp
+    stub_elastic_info
+
+    driver(CONFIG + %[parse_timestamp true
+                      emit_error_label_event false
+                      ])
+    driver.run(expect_emits: 1, timeout: 10)
+
+    assert_equal ["not a time", "2019-11-14T16:45:10.559841000+09:00"],
+                 driver.events.map {|e| e.last["@timestamp"]}
+    assert_empty driver.error_events
   end
 
   def test_emit_with_parse_timestamp_and_timstamp_format

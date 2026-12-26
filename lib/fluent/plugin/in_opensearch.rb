@@ -234,7 +234,7 @@ module Fluent::Plugin
 
     def emit_error_label_event(&block)
       # If `emit_error_label_event` is specified as false, error event emittions are not occurred.
-      if emit_error_label_event
+      if @emit_error_label_event
         block.call
       end
     end
