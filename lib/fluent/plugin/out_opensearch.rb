@@ -239,8 +239,17 @@ module Fluent::Plugin
     # until the output shuts down.
     def before_shutdown
       super
+      return if persistent_buffer?
+
       writes = @running_writes_mutex.synchronize { @running_writes.values }
       sleep 0.05 until @running_writes_mutex.synchronize { (@running_writes.values & writes).empty? }
+    end
+
+    # A persistent buffer keeps the chunk of an interrupted write, and Fluentd sends it again after
+    # the restart.
+    def persistent_buffer?
+      buffer = as_secondary ? @primary_instance.buffer : @buffer
+      buffer.persistent?
     end
 
     def start_write

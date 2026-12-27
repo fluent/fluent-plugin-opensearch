@@ -28,6 +28,7 @@ require_relative '../helper'
 require 'date'
 require 'fluent/test/helpers'
 require 'json'
+require 'tmpdir'
 require 'fluent/test/driver/output'
 require 'flexmock/test_unit'
 require 'fluent/plugin/out_opensearch'
@@ -4541,8 +4542,8 @@ class OpenSearchOutputTest < Test::Unit::TestCase
 
   # Runs a write of two rejected records until it is blocked at the given step. Then yields the
   # plugin, the queue that releases the write and the emitted records. Returns the result of the block.
-  def with_blocked_write(blocked_at)
-    driver.configure("index_name test")
+  def with_blocked_write(blocked_at, buffer = '')
+    driver.configure("index_name test\n#{buffer}")
     stub_opensearch_info
     entered = Queue.new
     release = Queue.new
@@ -4624,6 +4625,44 @@ class OpenSearchOutputTest < Test::Unit::TestCase
       ended
     end
     assert_true ended, 'before_shutdown must end while another write runs'
+  end
+
+  # Fluentd sends the chunk again after the restart.
+  def test_before_shutdown_does_not_wait_for_a_write_with_a_file_buffer
+    ended = Dir.mktmpdir do |dir|
+      with_blocked_write(:request, "<buffer>\n@type file\npath #{dir}\n</buffer>") do |plugin, release, _errors|
+        ended = !Thread.new { plugin.before_shutdown }.join(10).nil?
+        release << true
+        ended
+      end
+    end
+    assert_true ended, 'before_shutdown must end while the write runs'
+  end
+
+  data('a memory buffer' => ['memory', false], 'a file buffer' => ['file', true])
+  def test_secondary_uses_the_buffer_of_the_primary_output(data)
+    type, persistent = data
+    Dir.mktmpdir do |dir|
+      driver.configure(%[
+        index_name test
+        <buffer>
+          @type #{type}
+          path #{dir}
+        </buffer>
+        <secondary>
+          @type opensearch
+        </secondary>
+      ])
+      assert_equal persistent, driver.instance.secondary.persistent_buffer?
+    end
+  end
+
+  # `configure` retries requests too. That thread must not count as a running write.
+  def test_before_shutdown_ends_after_a_retry_outside_of_a_write
+    plugin = driver.configure("index_name test").instance
+    tries = 0
+    plugin.retry_operate(1) { raise Timeout::Error if (tries += 1) == 1 }
+    assert_not_nil Thread.new { plugin.before_shutdown }.join(10), 'before_shutdown must end'
   end
 
   def test_before_shutdown_does_not_wait_for_a_template_retry

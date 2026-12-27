@@ -1,5 +1,6 @@
 require_relative '../helper'
 require 'date'
+require 'tmpdir'
 require 'fluent/test/helpers'
 require 'fluent/test/driver/output'
 require 'fluent/version'
@@ -1111,7 +1112,7 @@ class OpenSearchOutputDataStreamTest < Test::Unit::TestCase
 
   # Feeds records and answers each bulk request with the next response. The last response
   # repeats. Returns the messages in each bulk request, and the messages that go to @ERROR.
-  def run_with_bulk_responses(record_count, *responses, options: {}, wait: true, tag: 'test')
+  def run_with_bulk_responses(record_count, *responses, options: {}, elements: [], wait: true, tag: 'test')
     stub_default
     requests = []
     stub_request(:post, "http://localhost:9200/foo/_bulk").with { |req|
@@ -1122,7 +1123,7 @@ class OpenSearchOutputDataStreamTest < Test::Unit::TestCase
         '@type' => OPENSEARCH_DATA_STREAM_TYPE,
         'data_stream_name' => 'foo',
         'data_stream_template_name' => 'foo_tpl'
-      }.merge(options)))
+      }.merge(options), elements))
     flexmock(d.instance).should_receive(:wait_for_item_retry).and_return(true) unless wait
     flexmock(d.instance.router).should_receive(:emit_stream).never
     errors = []
@@ -1245,12 +1246,15 @@ class OpenSearchOutputDataStreamTest < Test::Unit::TestCase
     assert_operator(Fluent::Clock.now - started, :<, 30)
   end
 
-  def test_bulk_error_before_shutdown_waits_for_the_retry
+  data('a memory buffer' => 'memory', 'a file buffer' => 'file')
+  def test_bulk_error_before_shutdown_waits_for_the_retry(buffer_type)
+    dir = Dir.mktmpdir
+    buffer = config_element('buffer', '', { '@type' => buffer_type, 'path' => dir })
     entered = Queue.new
     release = Queue.new
     plugin = nil
     stopping = nil
-    _, errors = run_with_bulk_responses(1, bulk_response(UNAVAILABLE_ITEM)) do |instance, _requests|
+    _, errors = run_with_bulk_responses(1, bulk_response(UNAVAILABLE_ITEM), elements: [buffer]) do |instance, _requests|
       plugin = instance
       flexmock(plugin).should_receive(:wait_for_item_retry).and_return { entered << true; release.pop; false }
       stopping = Thread.new do
@@ -1264,6 +1268,8 @@ class OpenSearchOutputDataStreamTest < Test::Unit::TestCase
     end
     assert_true stopping.value, 'before_shutdown must wait for the retry'
     assert_equal [[0, 'status 503']], errors
+  ensure
+    FileUtils.remove_entry(dir)
   end
 
   # The router is set to nil in after_shutdown, so before_shutdown must wait until every failed record is emitted.

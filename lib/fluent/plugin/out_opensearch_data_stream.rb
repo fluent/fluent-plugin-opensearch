@@ -26,6 +26,26 @@ module Fluent::Plugin
       false
     end
 
+    def initialize
+      super
+      @item_retry_mutex = Mutex.new
+      @item_retry_count = 0
+    end
+
+    # With a persistent buffer, Fluentd sends the chunk again after the restart if a retry is
+    # interrupted, with the records that are already indexed. So let the running retries end. With
+    # a memory buffer, `super` waits for the whole write.
+    def before_shutdown
+      if persistent_buffer?
+        sleep 0.05 until item_retries_finished?
+      end
+      super
+    end
+
+    def item_retries_finished?
+      @item_retry_mutex.synchronize { @item_retry_count.zero? }
+    end
+
     def configure(conf)
       super
 
@@ -282,6 +302,7 @@ module Fluent::Plugin
     # try and is not raised, because Fluentd would send the whole chunk again, with the records
     # that are already indexed.
     def retry_items(tag, data_stream_name, host, params, failed)
+      @item_retry_mutex.synchronize { @item_retry_count += 1 }
       ITEM_RETRY_WAITS.each do |seconds|
         item = failed.first.first
         log.warn "Retrying #{failed.size} item(s) in Data Stream: #{data_stream_name}, for example " \
@@ -303,6 +324,8 @@ module Fluent::Plugin
         return if failed.empty?
       end
       report_failed_items(tag, data_stream_name, failed)
+    ensure
+      @item_retry_mutex.synchronize { @item_retry_count -= 1 }
     end
 
     # Returns false as soon as Fluentd stops. The items must not wait any longer then.
