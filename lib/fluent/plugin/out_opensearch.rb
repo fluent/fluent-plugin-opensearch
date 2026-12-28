@@ -341,9 +341,8 @@ module Fluent::Plugin
       # An empty element (a double comma, say) would otherwise become a nil
       # host and fail deep inside the OpenSearch client; reject it here so
       # that `fluentd --dry-run` catches it too.
-      unless @endpoint
-        param_name = @hosts ? 'hosts' : 'host'
-        raise Fluent::ConfigError, "'#{param_name}' must not contain an empty element" if (@hosts || @host).split(/\s*,\s*/).any?(&:empty?)
+      if @hosts && !@endpoint && @hosts.split(/\s*,\s*/).any?(&:empty?)
+        raise Fluent::ConfigError, "'hosts' must not contain an empty element"
       end
 
       warn_host_placeholder_with_credentials
@@ -779,9 +778,7 @@ module Fluent::Plugin
         end
         [host]
       elsif con_host || @hosts
-        param_name = @hosts ? 'hosts' : 'host'
         (con_host || @hosts).split(/\s*,\s*/).map do |host_str|
-          raise Fluent::ConfigError, "'#{param_name}' must not contain an empty element" if host_str.empty?
           # Support legacy hosts format host:port,host:port,host:port...
           if host_str.match(%r{^[^:]+(\:\d+)?$})
             {

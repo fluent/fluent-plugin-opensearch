@@ -626,9 +626,20 @@ class OpenSearchOutputTest < Test::Unit::TestCase
       hosts 127.0.0.1:9200,,127.0.0.1:9201
       index_name fluentd
     }
-    assert_raise(Fluent::ConfigError) {
+    error = assert_raise(Fluent::ConfigError) {
       driver(config)
     }
+    assert_match(/'hosts'/, error.message)
+  end
+
+  test 'hosts with a trailing comma' do
+    config = %{
+      hosts 127.0.0.1:9200,
+      index_name fluentd
+    }
+    instance = driver(config).instance
+
+    assert_equal ['127.0.0.1'], instance.get_connection_options[:hosts].map { |host| host[:host] }
   end
 
   sub_test_case 'Check client.info response' do

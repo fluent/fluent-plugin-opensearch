@@ -404,11 +404,22 @@ class OpenSearchInputTest < Test::Unit::TestCase
     config = %{
       hosts    127.0.0.1:9200,,127.0.0.1:9201
       tag      raw.opensearch
-      check_connection false
     }
-    assert_raise(Fluent::ConfigError) {
+    error = assert_raise(Fluent::ConfigError) {
       driver(config)
     }
+    assert_match(/'hosts'/, error.message)
+  end
+
+  def test_hosts_list_with_trailing_comma
+    config = %{
+      hosts    127.0.0.1:9200,
+      tag      raw.opensearch
+      check_connection false
+    }
+    instance = driver(config).instance
+
+    assert_equal ['127.0.0.1'], instance.get_connection_options[:hosts].map { |host| host[:host] }
   end
 
   def test_client_is_rebuilt_when_only_the_port_changes
