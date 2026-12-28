@@ -411,6 +411,46 @@ class OpenSearchInputTest < Test::Unit::TestCase
     assert_equal(9201, rebuilt.transport.transport.hosts.first[:port])
   end
 
+  data("path in hosts" => ["hosts http://localhost:9200/os/", "http://localhost:9200/os/"],
+       "path parameter" => ["path /os/", "http://localhost:9200/os/"],
+       "no path" => ["hosts http://localhost:9200", "http://localhost:9200/"])
+  def test_check_connection_pings_host_path((host_config, ping_url))
+    stub_request(:any, "http://localhost:9200/").to_return(status: 404)
+    stub_elastic_info(ping_url)
+    ping = stub_request(:head, ping_url).to_return(status: 200)
+
+    instance = driver(%[
+      tag raw.opensearch
+      #{host_config}
+    ]).instance
+
+    assert_equal(1, instance.get_connection_options[:hosts].size)
+    assert_requested(ping)
+  end
+
+  def test_emit_with_check_connection_and_path_in_hosts
+    stub_request(:any, "http://localhost:9200/").to_return(status: 404)
+    stub_elastic_info("http://localhost:9200/os/")
+    stub_request(:head, "http://localhost:9200/os/").to_return(status: 200)
+    stub_request(@http_method, "http://localhost:9200/os/fluentd/_search?scroll=1m&size=1000").
+      with(body: "{\"sort\":[\"_doc\"]}").
+      to_return(status: 200, body: sample_response.to_s,
+                headers: {'Content-Type' => 'application/json'})
+
+    driver(%[
+      tag raw.opensearch
+      interval 2
+      hosts http://localhost:9200/os
+      retry_forever false
+      retry_max_times 0
+    ])
+    driver.run(expect_emits: 1, timeout: 10)
+    expected = {"message"    => "Hi from Fluentd!",
+                "@timestamp" => "2019-11-14T16:45:10.559841000+09:00"}
+    event = driver.events.map {|e| e.last}.last
+    assert_equal expected, event
+  end
+
   def test_emit
     stub_request(@http_method, "http://localhost:9200/fluentd/_search?scroll=1m&size=1000").
       with(body: "{\"sort\":[\"_doc\"]}").

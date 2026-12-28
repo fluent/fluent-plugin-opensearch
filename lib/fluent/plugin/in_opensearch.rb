@@ -216,8 +216,9 @@ module Fluent::Plugin
     end
 
     def reachable_host?(host)
+      url = "#{host[:scheme]}://#{host[:host]}:#{host[:port]}#{host[:path]}"
       client = OpenSearch::Client.new(
-        host: ["#{host[:scheme]}://#{host[:host]}:#{host[:port]}"],
+        host: [url],
         user: host[:user],
         password: host[:password],
         reload_connections: @reload_connections,
@@ -228,7 +229,7 @@ module Fluent::Plugin
       )
       client.ping
     rescue => e
-      log.warn "Failed to connect to #{host[:scheme]}://#{host[:host]}:#{host[:port]}: #{e.message}"
+      log.warn "Failed to connect to #{url}: #{e.message}"
       false
     end
 
