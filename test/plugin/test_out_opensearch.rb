@@ -621,6 +621,16 @@ class OpenSearchOutputTest < Test::Unit::TestCase
     }
   end
 
+  test 'hosts with an empty element' do
+    config = %{
+      hosts 127.0.0.1:9200,,127.0.0.1:9201
+      index_name fluentd
+    }
+    assert_raise(Fluent::ConfigError) {
+      driver(config)
+    }
+  end
+
   sub_test_case 'Check client.info response' do
     def create_driver(conf='', os_version=1, client_version="\"1.20\"")
       # For request stub to detect compatibility.
