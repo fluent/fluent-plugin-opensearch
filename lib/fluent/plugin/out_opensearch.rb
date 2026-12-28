@@ -243,6 +243,8 @@ module Fluent::Plugin
 
       writes = @running_writes_mutex.synchronize { @running_writes.values }
       sleep 0.05 until @running_writes_mutex.synchronize { (@running_writes.values & writes).empty? }
+      # Another output can send its failed records to this one during the wait.
+      force_flush if @flush_at_shutdown
     end
 
     # A persistent buffer keeps the chunk of an interrupted write, and Fluentd sends it again after

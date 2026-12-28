@@ -4614,6 +4614,19 @@ class OpenSearchOutputTest < Test::Unit::TestCase
     assert_equal [:write, :before_shutdown], order
   end
 
+  # Another output can send its failed records to this one during the wait.
+  def test_before_shutdown_flushes_the_records_that_arrive_during_the_wait
+    emitted = with_blocked_write(:emit, "<buffer>\nflush_thread_burst_interval 0\n</buffer>") do |plugin, release, errors|
+      before_shutdown = Thread.new { plugin.before_shutdown }
+      before_shutdown.join(0.5)
+      plugin.emit_events('test', Fluent::ArrayEventStream.new([[0, { 'k' => '3' }], [0, { 'k' => '4' }]]))
+      release << true
+      before_shutdown.join
+      errors
+    end
+    assert_equal ['1', '2', '3', '4'], emitted
+  end
+
   def test_before_shutdown_does_not_wait_for_writes_that_start_later
     ended = with_blocked_write(:emit) do |plugin, release, _errors|
       before_shutdown = Thread.new { plugin.before_shutdown }
