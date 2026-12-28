@@ -1,6 +1,6 @@
 ## Index
 
-* [Installation](#installation)
+* [Installation](README.md#installation)
 * [Usage](#usage)
 * [Configuration](#configuration)
   + [host](#host)
@@ -8,8 +8,7 @@
   + [hosts](#hosts)
   + [user, password, path, scheme, ssl_verify](#user-password-path-scheme-ssl_verify)
   + [parse_timestamp](#parse_timestamp)
-  + [timestampkey_format](#timestampkey_format)
-  + [timestamp_key](#timestamp_key)
+  + [timestamp_key_format](#timestamp_key_format)
   + [timestamp_parse_error_tag](#timestamp_parse_error_tag)
   + [http_backend](#http_backend)
   + [request_timeout](#request_timeout)
@@ -17,7 +16,7 @@
   + [reload_on_failure](#reload_on_failure)
   + [resurrect_after](#resurrect_after)
   + [with_transporter_log](#with_transporter_log)
-  + [emit_error_label_event](#emit-error-label-event)
+  + [emit_error_label_event](#emit_error_label_event)
   + [Client/host certificate options](#clienthost-certificate-options)
   + [sniffer_class_name](#sniffer-class-name)
   + [custom_headers](#custom_headers)
@@ -46,7 +45,6 @@ In your Fluentd configuration, use `@type opensearch` and specify `tag your.awes
   host localhost
   port 9200
   index_name fluentd
-  type_name fluentd
   tag my.logs
 </source>
 ```
@@ -392,9 +390,8 @@ OpenSearch Input plugin and OpenSearch output plugin can combine to transfer rec
   host transferred-cluster.local
   port 9200
   index_name ${$.@metadata._index}
-  type_name ${$.@metadata._type} # This parameter will be deprecated due to Removal of mapping types since ES7.
-  id_key ${$.@metadata._id} # This parameter is needed for prevent duplicated records.
-  <buffer tag, $.@metadata._index, $.@metadata._type, $.@metadata._id>
+  id_key $.@metadata._id # This parameter is needed for prevent duplicated records.
+  <buffer tag, $.@metadata._index>
     @type memory # should use file buffer for preventing chunk lost
   </buffer>
 </match>
