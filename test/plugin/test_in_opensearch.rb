@@ -428,6 +428,38 @@ class OpenSearchInputTest < Test::Unit::TestCase
     assert_requested(ping)
   end
 
+  def test_check_connection_sends_custom_headers
+    ping_url = "http://localhost:9200/os/"
+    stub_request(:any, ping_url).to_return(status: 401)
+    stub_request(:any, ping_url).with(headers: { 'X-Auth' => 'secret' }).
+      to_return(status: 200,
+                body: '{"version":{"number":"2.19.1","distribution":"opensearch"}}',
+                headers: { 'Content-Type' => 'application/json' })
+
+    instance = driver(%[
+      tag raw.opensearch
+      hosts http://localhost:9200/os
+      custom_headers {"X-Auth":"secret"}
+    ]).instance
+
+    assert_equal(1, instance.get_connection_options[:hosts].size)
+    assert_equal({ 'X-Auth' => 'secret' }, instance.custom_headers)
+  end
+
+  def test_check_connection_failure_logs_host_path
+    stub_request(:any, "http://localhost:9200/").to_return(status: 404)
+    stub_elastic_info("http://localhost:9200/os/")
+    stub_request(:head, "http://localhost:9200/os/").to_return(status: 403)
+
+    d = driver(%[
+      tag raw.opensearch
+      hosts http://localhost:9200/os
+    ])
+
+    assert_empty(d.instance.get_connection_options[:hosts])
+    assert_include(d.logs.join, "Failed to connect to http://localhost:9200/os: ")
+  end
+
   def test_emit_with_check_connection_and_path_in_hosts
     stub_request(:any, "http://localhost:9200/").to_return(status: 404)
     stub_elastic_info("http://localhost:9200/os/")

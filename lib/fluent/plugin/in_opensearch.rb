@@ -225,7 +225,10 @@ module Fluent::Plugin
         request_timeout: @request_timeout,
         resurrect_after: @resurrect_after,
         reload_on_failure: @reload_on_failure,
-        transport_options: { ssl: { verify: @ssl_verify, ca_file: @ca_file, version: @ssl_version } }
+        transport_options: {
+          headers: @custom_headers.dup,
+          ssl: { verify: @ssl_verify, ca_file: @ca_file, version: @ssl_version }
+        }
       )
       client.ping
     rescue => e
