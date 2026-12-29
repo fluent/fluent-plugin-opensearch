@@ -63,6 +63,7 @@ module Fluent::Plugin
     class RecoverableRequestFailure < StandardError; end
     class UnrecoverableRequestFailure < Fluent::UnrecoverableError; end
     class RetryStreamEmitFailure < StandardError; end
+    class EmitAfterShutdownError < StandardError; end
 
     # MissingIdFieldError is raised for records that do not
     # include the field for the unique record identifier
@@ -244,7 +245,41 @@ module Fluent::Plugin
       writes = @running_writes_mutex.synchronize { @running_writes.values }
       sleep 0.05 until @running_writes_mutex.synchronize { (@running_writes.values & writes).empty? }
       # Another output can send its failed records to this one during the wait.
-      force_flush if @flush_at_shutdown
+      flush_buffered_chunks if @flush_at_shutdown
+    end
+
+    # Unlike force_flush, do not flush the chunks that arrive later. The records that fail with an
+    # error like 503 come back to this buffer, so that might never end.
+    def flush_buffered_chunks
+      return unless @buffer_config.flush_thread_count > 0
+
+      @buffer.enqueue_all(true)
+      chunks = @buffer.queue.dup
+      while !@retry && chunks.any? { |chunk| @buffer.queue.include?(chunk) }
+        submit_flush_once
+        sleep @buffer_config.flush_thread_burst_interval
+      end
+    end
+
+    # Other outputs with a memory buffer can wait long at shutdown. After this output shuts down, the
+    # records that it emits can be lost there. A persistent buffer can keep the chunk, so do not emit
+    # them. Let the write fail once the router is gone, as if nothing had waited.
+    def router
+      return super if !shutdown? || !persistent_buffer? || last_try?
+
+      sleep 0.05 while super
+      raise EmitAfterShutdownError, "cannot emit records because this output has shut down"
+    end
+
+    # One more failure would reach the retry limit, and Fluentd would drop the whole queue.
+    def last_try?
+      output = as_secondary ? @primary_instance : self
+      config = output.buffer_config
+      retry_state = output.retry
+      return false if config.retry_forever
+      return true if config.retry_max_times && (retry_state ? retry_state.steps + 1 : 0) >= config.retry_max_times
+
+      !retry_state.nil? && retry_state.next_time >= retry_state.timeout_at
     end
 
     # A persistent buffer keeps the chunk of an interrupted write, and Fluentd sends it again after
