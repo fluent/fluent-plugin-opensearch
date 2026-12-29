@@ -446,6 +446,34 @@ class OpenSearchInputTest < Test::Unit::TestCase
     assert_equal({ 'X-Auth' => 'secret' }, instance.custom_headers)
   end
 
+  data("integer value" => ['{"X-Tenant-Id":1}', { 'X-Tenant-Id' => '1' }],
+       "boolean value" => ['{"X-Internal":true}', { 'X-Internal' => 'true' }],
+       "gzip" => ['{"Accept-Encoding":"gzip"}', {}],
+       "deflate" => ['{"Accept-Encoding":"deflate"}', {}],
+       "X-Content-Type-Options" => ['{"X-Content-Type-Options":"nosniff"}', { 'X-Content-Type-Options' => 'nosniff' }])
+  def test_check_connection_accepts_headers_used_by_search((custom_headers, sent_headers))
+    ping_url = "http://localhost:9200/"
+    info = '{"version":{"number":"2.19.1","distribution":"opensearch"}}'
+    json = { 'Content-Type' => 'application/json' }
+    stub_request(:any, ping_url).to_return(status: 400)
+    stub_request(:any, ping_url).with(headers: json).
+      to_return(status: 200, body: info, headers: json)
+    { 'gzip' => Zlib.gzip(info), 'deflate' => Zlib.deflate(info) }.each do |encoding, body|
+      stub_request(:any, ping_url).with(headers: json.merge('Accept-Encoding' => encoding)).
+        to_return(status: 200, body: body, headers: json.merge('Content-Encoding' => encoding))
+    end
+
+    instance = driver(%[
+      tag raw.opensearch
+      hosts http://localhost:9200
+      custom_headers #{custom_headers}
+    ]).instance
+
+    assert_equal(1, instance.get_connection_options[:hosts].size)
+    assert_requested(:get, ping_url, headers: json.merge(sent_headers))
+    assert_requested(:head, ping_url, headers: json.merge(sent_headers))
+  end
+
   def test_check_connection_failure_logs_host_path
     stub_request(:any, "http://localhost:9200/").to_return(status: 404)
     stub_elastic_info("http://localhost:9200/os/")

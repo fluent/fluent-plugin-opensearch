@@ -217,6 +217,11 @@ module Fluent::Plugin
 
     def reachable_host?(host)
       url = "#{host[:scheme]}://#{host[:host]}:#{host[:port]}#{host[:path]}"
+      # Net::HTTP fails on a number or a boolean. It also decompresses the
+      # response only when it sets Accept-Encoding itself.
+      headers = { 'Content-Type' => "application/json" }.merge(@custom_headers)
+      headers.delete_if { |key, _| key.casecmp?('Accept-Encoding') }
+      headers.transform_values! { |value| value.nil? || value.is_a?(Array) ? value : value.to_s }
       client = OpenSearch::Client.new(
         host: [url],
         user: host[:user],
@@ -226,7 +231,7 @@ module Fluent::Plugin
         resurrect_after: @resurrect_after,
         reload_on_failure: @reload_on_failure,
         transport_options: {
-          headers: @custom_headers.dup,
+          headers: headers,
           ssl: { verify: @ssl_verify, ca_file: @ca_file, version: @ssl_version }
         }
       )
