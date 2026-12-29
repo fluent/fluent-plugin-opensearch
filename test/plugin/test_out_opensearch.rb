@@ -3968,6 +3968,33 @@ class OpenSearchOutputTest < Test::Unit::TestCase
     assert(!index_cmds[1].has_key?('key2'))
   end
 
+  data("comma separated" => "key1, key2",
+       "JSON array"      => '["key1", "key2"]')
+  def test_remove_multi_keys_in_any_array_form(remove_keys)
+    driver.configure("remove_keys #{remove_keys}\n")
+    stub_opensearch
+    stub_opensearch_info
+    driver.run(default_tag: 'test') do
+      driver.feed(sample_record.merge('key1' => 'v1', 'key2' => 'v2', 'key3' => 'v3'))
+    end
+    assert(!index_cmds[1].has_key?('key1'))
+    assert(!index_cmds[1].has_key?('key2'))
+    assert(index_cmds[1].has_key?('key3'))
+  end
+
+  # A list in a YAML configuration reaches the plugin as an Array.
+  def test_remove_keys_given_as_a_list
+    driver.configure(config_element('ROOT', '', {'remove_keys' => ['key1', 'key2']}))
+    stub_opensearch
+    stub_opensearch_info
+    driver.run(default_tag: 'test') do
+      driver.feed(sample_record.merge('key1' => 'v1', 'key2' => 'v2', 'key3' => 'v3'))
+    end
+    assert(!index_cmds[1].has_key?('key1'))
+    assert(!index_cmds[1].has_key?('key2'))
+    assert(index_cmds[1].has_key?('key3'))
+  end
+
   def test_request_error
     stub_opensearch_info
     stub_opensearch_unavailable
@@ -4476,6 +4503,22 @@ class OpenSearchOutputTest < Test::Unit::TestCase
     driver.configure("write_operation upsert
                       id_key id
                       remove_keys_on_update foo, baz")
+    stub_opensearch
+    stub_opensearch_info
+    driver.run(default_tag: 'test') do
+      driver.feed("id" => 1, "foo" => "bar", "baz" => "quix", "zip" => "zam")
+    end
+    assert_equal({"id" => 1, "zip" => "zam"}, index_cmds[1]["doc"])
+  end
+
+  data("JSON array" => '["foo", "baz"]',
+       "list"       => ["foo", "baz"])
+  def test_upsert_should_remove_keys_on_update_given_as_an_array(remove_keys_on_update)
+    driver.configure(config_element('ROOT', '', {
+      'write_operation' => 'upsert',
+      'id_key' => 'id',
+      'remove_keys_on_update' => remove_keys_on_update,
+    }))
     stub_opensearch
     stub_opensearch_info
     driver.run(default_tag: 'test') do

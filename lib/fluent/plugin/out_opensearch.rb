@@ -143,8 +143,8 @@ module Fluent::Plugin
     config_param :client_chain, :string, :default => nil
     config_param :client_key_pass, :string, :default => nil, :secret => true
     config_param :ca_file, :string, :default => nil
-    config_param :remove_keys, :string, :default => nil
-    config_param :remove_keys_on_update, :string, :default => ""
+    config_param :remove_keys, :array, :default => nil, value_type: :string
+    config_param :remove_keys_on_update, :array, :default => [], value_type: :string
     config_param :remove_keys_on_update_key, :string, :default => nil
     config_param :flatten_hashes, :bool, :default => false
     config_param :flatten_hashes_separator, :string, :default => "_"
@@ -309,16 +309,8 @@ module Fluent::Plugin
       @backend_options = backend_options
       @ssl_version_options = set_tls_minmax_version_config(@ssl_version, @ssl_max_version, @ssl_min_version)
 
-      if @remove_keys
-        @remove_keys = @remove_keys.split(/\s*,\s*/)
-      end
-
       if @target_index_key && @target_index_key.is_a?(String)
         @target_index_key = @target_index_key.split '.'
-      end
-
-      if @remove_keys_on_update && @remove_keys_on_update.is_a?(String)
-        @remove_keys_on_update = @remove_keys_on_update.split(/\s*,\s*/)
       end
 
       raise Fluent::ConfigError, "'max_retry_putting_template' must be greater than or equal to zero." if @max_retry_putting_template < 0

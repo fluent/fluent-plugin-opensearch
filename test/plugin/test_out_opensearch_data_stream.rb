@@ -744,6 +744,31 @@ class OpenSearchOutputDataStreamTest < Test::Unit::TestCase
     assert(!index_cmds[1].has_key?('remove_me'))
   end
 
+  data("JSON array" => '["remove_me", "remove_me_too"]',
+       "list"       => ["remove_me", "remove_me_too"])
+  def test_record_with_remove_keys_given_as_an_array(remove_keys)
+    stub_default
+    stub_bulk_feed
+    conf = config_element(
+      'ROOT', '', {
+      '@type' => OPENSEARCH_DATA_STREAM_TYPE,
+      'data_stream_name' => 'foo',
+      'data_stream_template_name' => 'foo_tpl',
+      'remove_keys' => remove_keys
+    })
+    record = {
+      'message' => 'Sample Record',
+      'remove_me' => 'foo',
+      'remove_me_too' => 'bar'
+    }
+    driver(conf).run(default_tag: 'test') do
+      driver.feed(record)
+    end
+    assert(!index_cmds[1].has_key?('remove_me'))
+    assert(!index_cmds[1].has_key?('remove_me_too'))
+    assert(index_cmds[1].has_key?('message'))
+  end
+
   data("fixed"       => ["mypipeline", "mypipeline"],
        "placeholder" => ["pipeline-${tag}", "pipeline-test"])
   def test_record_with_pipeline(data)
