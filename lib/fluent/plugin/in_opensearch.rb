@@ -117,6 +117,11 @@ module Fluent::Plugin
 
       raise Fluent::ConfigError, "`password` must be present if `user` is present" if @user && @password.nil?
 
+      # An empty element (a double comma, say) would otherwise become a nil
+      # host and fail deep inside the OpenSearch client; reject it here so
+      # that `fluentd --dry-run` catches it too.
+      raise Fluent::ConfigError, "'hosts' must not contain an empty element" if @hosts && @hosts.split(/\s*,\s*/).any?(&:empty?)
+
       if @user && m = @user.match(/%{(?<user>.*)}/)
         @user = URI.encode_www_form_component(m["user"])
       end

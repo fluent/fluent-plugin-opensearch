@@ -338,6 +338,13 @@ module Fluent::Plugin
         log.info "host placeholder and template installation makes your OpenSearch cluster a bit slow down(beta)."
       end
 
+      # An empty element (a double comma, say) would otherwise become a nil
+      # host and fail deep inside the OpenSearch client; reject it here so
+      # that `fluentd --dry-run` catches it too.
+      if @hosts && !@endpoint && @hosts.split(/\s*,\s*/).any?(&:empty?)
+        raise Fluent::ConfigError, "'hosts' must not contain an empty element"
+      end
+
       warn_host_placeholder_with_credentials
 
       @template_names = []
