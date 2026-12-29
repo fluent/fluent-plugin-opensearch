@@ -94,6 +94,10 @@ module Fluent::Plugin
     DEFAULT_RELOAD_AFTER = -1
     DEFAULT_TARGET_BULK_BYTES = -1
     DEFAULT_POLICY_ID = "logstash-policy"
+    # Seconds that before_shutdown waits at most for the loops that send
+    # failed records to @ERROR. An output in @ERROR that is slow or blocked
+    # must not stall the stop forever.
+    ERROR_EMISSION_WAIT_LIMIT = 10
 
     # A placeholder in `host`/`hosts` is expanded from the tag or a record
     # field, so a log sender chooses its value. Without a check the value
@@ -228,6 +232,8 @@ module Fluent::Plugin
       super
       # `configure` already builds clients, so this cannot wait until then.
       @client_mutex = Mutex.new
+      @error_emission_mutex = Mutex.new
+      @error_emission_count = 0
     end
 
     ######################################################################################################
@@ -678,7 +684,7 @@ module Fluent::Plugin
       @time_parser.call(value)
     rescue => e
       if emit_error_label_event?
-        router.emit_error_event(@time_parse_error_tag, Fluent::Engine.now, {'tag' => tag, 'time' => event_time, 'format' => @time_key_format, 'value' => value}, e)
+        emit_error_event(@time_parse_error_tag, Fluent::Engine.now, {'tag' => tag, 'time' => event_time, 'format' => @time_key_format, 'value' => value}, e)
       end
       return Time.at(event_time).to_datetime
     end
@@ -1004,6 +1010,64 @@ module Fluent::Plugin
       end
     end
 
+    # Let the loops that send failed records to @ERROR end before this output
+    # shuts down. Fluentd sets the router to nil in after_shutdown, and an
+    # emission that races it fails the whole chunk: the records that were not
+    # emitted yet are lost with a memory buffer, and the whole chunk is sent
+    # again after a restart with a file buffer. Do not wait in `stop`, because
+    # that delays the stop of the other plugins, and a blocked emit can need
+    # the stop of its output to end. The wait is bounded so that an output in
+    # @ERROR that is slow or blocked cannot stall the stop forever.
+    def before_shutdown
+      wait_for_error_emissions
+      super
+    end
+
+    # Seconds that before_shutdown waits at most for the emissions to @ERROR
+    # that are in flight.
+    def error_emission_wait_limit
+      ERROR_EMISSION_WAIT_LIMIT
+    end
+
+    # Whether the loops that send failed records to @ERROR have finished.
+    # opensearch_data_stream also waits for its item retries here.
+    def error_emissions_finished?
+      @error_emission_mutex.synchronize { @error_emission_count.zero? }
+    end
+
+    # The loops that send failed records to @ERROR one by one register here,
+    # so that before_shutdown can wait for them.
+    def error_emission_started
+      @error_emission_mutex.synchronize { @error_emission_count += 1 }
+    end
+
+    def error_emission_finished
+      @error_emission_mutex.synchronize { @error_emission_count -= 1 }
+    end
+
+    # Fluentd sets the router to nil when the output shuts down. An emission
+    # that races the shutdown raises a clear error instead of NoMethodError.
+    def emit_error_event(tag, time, record, error)
+      router = self.router
+      raise Fluent::Plugin::OpenSearchErrorHandler::RouterUnavailableError, "cannot emit an error event because the router is not available" unless router
+      router.emit_error_event(tag, time, record, error)
+    end
+
+    # Waits until the emissions to @ERROR that are in flight end. When the
+    # limit is reached, the shutdown goes on as before: an emission that
+    # races the router fails with a clear error, and the chunk is retried or
+    # backed up as usual.
+    def wait_for_error_emissions
+      deadline = Fluent::Clock.now + error_emission_wait_limit
+      until error_emissions_finished?
+        if Fluent::Clock.now >= deadline
+          log.warn "Waited #{error_emission_wait_limit} seconds for the failed records that are sent to @ERROR, but the sending is still running. The shutdown goes on without it: with a memory buffer the records that do not reach @ERROR are lost, with a file buffer the whole chunk is sent again after a restart."
+          return
+        end
+        sleep 0.05
+      end
+    end
+
     def write(chunk)
       bulk_message = Hash.new { |h,k| h[k] = '' }
       # The positions in the chunk of the records in each request, so the
@@ -1060,7 +1124,7 @@ module Fluent::Plugin
           end
         rescue => e
           if emit_error_label_event?
-            router.emit_error_event(tag, time, record, e)
+            emit_error_event(tag, time, record, e)
           end
         end
       end
@@ -1332,7 +1396,12 @@ module Fluent::Plugin
 
         if response['errors']
           error = Fluent::Plugin::OpenSearchErrorHandler.new(self)
-          error.handle_error(response, tag, chunk, bulk_message_count, extracted_values, positions)
+          error_emission_started
+          begin
+            error.handle_error(response, tag, chunk, bulk_message_count, extracted_values, positions)
+          ensure
+            error_emission_finished
+          end
         end
       rescue RetryStreamError => e
         log.trace "router.emit_stream for retry stream doing..."

@@ -4846,4 +4846,148 @@ class OpenSearchOutputTest < Test::Unit::TestCase
 
     assert_equal [[new_credentials, nil]], seen
   end
+
+  # Stops the output while the error handler sends the failed records to
+  # @ERROR one by one. before_shutdown must wait for that emission loop, so
+  # every failed record reaches @ERROR before Fluentd sets the router to nil
+  # in after_shutdown.
+  def test_before_shutdown_waits_for_the_emission_of_failed_records_to_error_label
+    config = %{
+      index_name test
+      <buffer tag>
+        @type memory
+        flush_mode immediate
+      </buffer>
+    }
+    driver.configure(config)
+    stub_opensearch_info
+    # Every item fails with 400, so the error handler sends every record to
+    # @ERROR one by one.
+    stub_request(:post, 'http://localhost:9200/_bulk').to_return do |req|
+      items = req.body.lines.each_slice(2).map do |_action, _record|
+        {'index' => {'_index' => 'test', 'status' => 400, 'error' => {'type' => 'mapper_parsing_exception', 'reason' => 'bad'}}}
+      end
+      {status: 200, headers: {'Content-Type' => 'json'}, body: {'took' => 1, 'errors' => true, 'items' => items}.to_json}
+    end
+
+    entered = Queue.new
+    release = Queue.new
+    emitted = []
+    emissions = 0
+    flexmock(driver.instance.router).should_receive(:emit_error_event).and_return do |_tag, _time, record, _error|
+      emissions += 1
+      if emissions == 2
+        entered << true
+        release.pop
+      end
+      emitted << record['k']
+    end
+
+    result = Queue.new
+    stopping = Thread.new do
+      Thread.current.report_on_exception = false
+      entered.pop
+      plugin = driver.instance
+      plugin.stop
+      returned = Queue.new
+      lifecycle = Thread.new do
+        Thread.current.report_on_exception = false
+        begin
+          plugin.before_shutdown
+          returned << true
+          plugin.shutdown
+          plugin.after_shutdown
+        rescue Exception
+          # Without the wait, the router goes nil mid-emission, the flush
+          # thread dies and join re-raises its error here.
+        end
+      end
+      sleep 0.3
+      waited = returned.empty?
+      result << waited
+      release << true
+      begin
+        lifecycle.join(10)
+      rescue Exception
+      end
+    end
+
+    driver.run(default_tag: 'test', flush: false, shutdown: false) do
+      # A flush thread that dies with an exception raises it in the main
+      # thread (abort_on_exception) and fails whatever test runs next, so
+      # keep a dying flush thread local to this test.
+      driver.instance._threads.each_value { |t| t.abort_on_exception = false }
+      driver.feed('test', [[event_time, {'k' => '0'}], [event_time, {'k' => '1'}], [event_time, {'k' => '2'}]])
+    end
+
+    assert_true result.pop, 'before_shutdown must wait for the emission of failed records to @ERROR'
+    stopping.join(10)
+    assert_equal(['0', '1', '2'], emitted.sort)
+  end
+
+  # An output in @ERROR that never accepts the records must not stall the
+  # stop forever: before_shutdown gives up after error_emission_wait_limit
+  # seconds, logs a warning and goes on with the shutdown.
+  def test_before_shutdown_goes_on_after_the_wait_limit_when_the_emission_is_blocked
+    config = %{
+      index_name test
+      <buffer tag>
+        @type memory
+        flush_mode immediate
+      </buffer>
+    }
+    driver.configure(config)
+    stub_opensearch_info
+    stub_request(:post, 'http://localhost:9200/_bulk').to_return do |req|
+      items = req.body.lines.each_slice(2).map do |_action, _record|
+        {'index' => {'_index' => 'test', 'status' => 400, 'error' => {'type' => 'mapper_parsing_exception', 'reason' => 'bad'}}}
+      end
+      {status: 200, headers: {'Content-Type' => 'json'}, body: {'took' => 1, 'errors' => true, 'items' => items}.to_json}
+    end
+    plugin = driver.instance
+    flexmock(plugin).should_receive(:error_emission_wait_limit).and_return(0.3)
+
+    entered = Queue.new
+    release = Queue.new
+    # Like an output in @ERROR with a full buffer and `overflow_action block`.
+    flexmock(plugin.router).should_receive(:emit_error_event).and_return do |_tag, _time, _record, _error|
+      entered << true
+      release.pop
+    end
+
+    result = Queue.new
+    stopping = Thread.new do
+      Thread.current.report_on_exception = false
+      entered.pop
+      plugin.stop
+      started = Fluent::Clock.now
+      begin
+        plugin.before_shutdown
+      rescue Exception
+      end
+      result << (Fluent::Clock.now - started)
+      begin
+        plugin.shutdown
+        plugin.after_shutdown
+      rescue Exception
+        # join re-raises the error of a flush thread that died.
+      end
+    end
+
+    driver.run(default_tag: 'test', flush: false, shutdown: false) do
+      # A flush thread that dies with an exception raises it in the main
+      # thread (abort_on_exception) and fails whatever test runs next, so
+      # keep a dying flush thread local to this test.
+      plugin._threads.each_value { |t| t.abort_on_exception = false }
+      driver.feed('test', [[event_time, {'k' => '0'}]])
+    end
+
+    waited = result.pop
+    release << true
+    stopping.join(10)
+
+    assert_operator waited, :>=, 0.3
+    assert_operator waited, :<, 10, 'before_shutdown must not wait forever for a blocked emission'
+    assert_true driver.logs.any? { |l| l.include?('Waited 0.3 seconds') && l.include?('@ERROR') }
+  end
 end

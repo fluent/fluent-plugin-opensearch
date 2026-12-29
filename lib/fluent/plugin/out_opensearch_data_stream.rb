@@ -32,12 +32,10 @@ module Fluent::Plugin
       @item_retry_count = 0
     end
 
-    # Let the running retries end before this output shuts down. An output that saves the records of
-    # @ERROR can miss them if it shuts down earlier. Do not wait in `stop`, because that delays the
-    # stop of the other plugins, and a blocked emit can need the stop of its output to end.
-    def before_shutdown
-      sleep 0.05 until item_retries_finished?
-      super
+    # The item retries send their failed records to @ERROR too, so the wait
+    # in before_shutdown covers them as well.
+    def error_emissions_finished?
+      super && item_retries_finished?
     end
 
     def item_retries_finished?
@@ -233,7 +231,7 @@ module Fluent::Plugin
           if @pipeline
             invalid_records << [time, record, e]
           else
-            router.emit_error_event(tag, time, record, e)
+            emit_error_event(tag, time, record, e)
           end
         end
       end
@@ -245,7 +243,12 @@ module Fluent::Plugin
       # the output shuts down, so a later emit can fail after a long loop.
       pipeline = extract_placeholders(@pipeline, chunk) if @pipeline && !records.empty?
       if emit_error_label_event?
-        invalid_records.each { |time, record, e| router.emit_error_event(tag, time, record, e) }
+        error_emission_started
+        begin
+          invalid_records.each { |time, record, e| emit_error_event(tag, time, record, e) }
+        ensure
+          error_emission_finished
+        end
       end
       return if bulk_message.to_s.empty?
 
@@ -336,10 +339,15 @@ module Fluent::Plugin
       log.error "Could not bulk insert to Data Stream: #{data_stream_name}, #{failed.size} item(s) failed."
       return unless emit_error_label_event?
 
-      failed.each do |item, (time, record)|
-        next if record.nil?
-        result = item.values.first
-        router.emit_error_event(tag, time, record, RuntimeError.new("status #{result['status']}: #{result['error']}"))
+      error_emission_started
+      begin
+        failed.each do |item, (time, record)|
+          next if record.nil?
+          result = item.values.first
+          emit_error_event(tag, time, record, RuntimeError.new("status #{result['status']}: #{result['error']}"))
+        end
+      ensure
+        error_emission_finished
       end
     end
 
