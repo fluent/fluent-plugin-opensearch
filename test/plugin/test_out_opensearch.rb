@@ -2946,6 +2946,12 @@ class OpenSearchOutputTest < Test::Unit::TestCase
     assert_requested(bulk)
   end
 
+  def test_client_trims_trailing_slashes_of_every_host
+    client = driver("hosts http://localhost:9200/a//,http://localhost:9201/b/,http://localhost:9202/\n").instance.client
+
+    assert_equal(['/a', '/b', ''], client.transport.transport.hosts.map { |host| host.fetch(:path) })
+  end
+
   def test_writes_to_multi_hosts
     hosts = [['192.168.33.50', 9201], ['192.168.33.51', 9201], ['192.168.33.52', 9201]]
     hosts_string = hosts.map {|x| "#{x[0]}:#{x[1]}"}.compact.join(',')

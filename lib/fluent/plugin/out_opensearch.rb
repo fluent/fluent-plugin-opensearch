@@ -695,10 +695,7 @@ module Fluent::Plugin
         # Keep the original hosts for comparison. The transport mutates its host hashes.
         @current_config = connection_options[:hosts].map(&:dup)
         connection_options[:hosts].each do |host|
-          next unless host[:path]
-
-          path = host[:path].sub(%r{/+\z}, '')
-          path.empty? ? host.delete(:path) : host[:path] = path
+          host[:path] = host[:path].sub(%r{/+\z}, '') if host[:path]
         end
         adapter_conf = if @endpoint
                          lambda do |f|

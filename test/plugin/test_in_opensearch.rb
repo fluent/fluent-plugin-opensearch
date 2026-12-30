@@ -552,6 +552,12 @@ class OpenSearchInputTest < Test::Unit::TestCase
     assert_requested(search)
   end
 
+  def test_client_trims_trailing_slashes_of_every_host
+    client = driver(CONFIG + "hosts http://localhost:9200/a//,http://localhost:9201/b/,http://localhost:9202/\n").instance.client
+
+    assert_equal(['/a', '/b', ''], client.transport.transport.hosts.map { |host| host.fetch(:path) })
+  end
+
   def test_emit
     stub_request(@http_method, "http://localhost:9200/fluentd/_search?scroll=1m&size=1000").
       with(body: "{\"sort\":[\"_doc\"]}").
