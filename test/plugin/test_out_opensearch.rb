@@ -683,7 +683,7 @@ class OpenSearchOutputTest < Test::Unit::TestCase
     end
 
     test 'handle invalid client.info' do
-      stub_opensearch_info_bad("https://logs.fluentd.com:24225/es//", "7.7.1")
+      stub_opensearch_info_bad("https://logs.fluentd.com:24225/es/", "7.7.1")
       config = %{
         host     logs.fluentd.com
         port     24225
@@ -972,7 +972,7 @@ class OpenSearchOutputTest < Test::Unit::TestCase
       }
 
       connection_resets = 0
-      stub_request(:get, "https://logs.google.com:778/os//").
+      stub_request(:get, "https://logs.google.com:778/os/").
         with(basic_auth: ['john', 'doe']) do |req|
         connection_resets += 1
         raise Faraday::ConnectionFailed, "Test message"
@@ -1026,7 +1026,7 @@ class OpenSearchOutputTest < Test::Unit::TestCase
       }
 
       connection_resets = 0
-      stub_request(:get, "https://logs.google.com:778/os//").
+      stub_request(:get, "https://logs.google.com:778/os/").
         with(basic_auth: ['john', 'doe']) do |req|
         connection_resets += 1
         raise Faraday::ConnectionFailed, "Test message"
@@ -1057,18 +1057,18 @@ class OpenSearchOutputTest < Test::Unit::TestCase
     }
 
     # connection start
-    stub_request(:head, "https://logs.google.com:777/os//").
+    stub_request(:head, "https://logs.google.com:777/os/").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
     # check if template exists
-    stub_request(:get, "https://logs.google.com:777/os//#{endpoint}/logstash").
+    stub_request(:get, "https://logs.google.com:777/os/#{endpoint}/logstash").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
-    stub_opensearch_info("https://logs.google.com:777/os//")
+    stub_opensearch_info("https://logs.google.com:777/os/")
 
     driver(config)
 
-    assert_not_requested(:put, "https://logs.google.com:777/os//#{endpoint}/logstash")
+    assert_not_requested(:put, "https://logs.google.com:777/os/#{endpoint}/logstash")
   end
 
   data("legacy_template" => [true, "_template"],
@@ -1095,22 +1095,22 @@ class OpenSearchOutputTest < Test::Unit::TestCase
     }
 
     # connection start
-    stub_request(:head, "https://logs.google.com:777/os//").
+    stub_request(:head, "https://logs.google.com:777/os/").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
     # check if template exists
-    stub_request(:get, "https://logs.google.com:777/os//#{endpoint}/logstash").
+    stub_request(:get, "https://logs.google.com:777/os/#{endpoint}/logstash").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 404, :body => "", :headers => {})
     # creation
-    stub_request(:put, "https://logs.google.com:777/os//#{endpoint}/logstash").
+    stub_request(:put, "https://logs.google.com:777/os/#{endpoint}/logstash").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
-    stub_opensearch_info("https://logs.google.com:777/os//")
+    stub_opensearch_info("https://logs.google.com:777/os/")
 
     driver(config)
 
-    assert_requested(:put, "https://logs.google.com:777/os//#{endpoint}/logstash", times: 1)
+    assert_requested(:put, "https://logs.google.com:777/os/#{endpoint}/logstash", times: 1)
   end
 
   data("legacy_template" => [true, "_template"],
@@ -1138,22 +1138,22 @@ class OpenSearchOutputTest < Test::Unit::TestCase
     }
 
     # connection start
-    stub_request(:head, "https://logs.google.com:777/os//").
+    stub_request(:head, "https://logs.google.com:777/os/").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
     # check if template exists
-    stub_request(:get, "https://logs.google.com:777/os//#{endpoint}/myapp_alias_template").
+    stub_request(:get, "https://logs.google.com:777/os/#{endpoint}/myapp_alias_template").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 404, :body => "", :headers => {})
     # creation
-    stub_request(:put, "https://logs.google.com:777/os//#{endpoint}/myapp_alias_template").
+    stub_request(:put, "https://logs.google.com:777/os/#{endpoint}/myapp_alias_template").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
-    stub_opensearch_info("https://logs.google.com:777/os//")
+    stub_opensearch_info("https://logs.google.com:777/os/")
 
     driver(config)
 
-    assert_requested(:put, "https://logs.google.com:777/os//#{endpoint}/myapp_alias_template", times: 1)
+    assert_requested(:put, "https://logs.google.com:777/os/#{endpoint}/myapp_alias_template", times: 1)
   end
 
   data("legacy_template" => [true, "_template"],
@@ -1181,30 +1181,30 @@ class OpenSearchOutputTest < Test::Unit::TestCase
     }
 
     # connection start
-    stub_request(:head, "https://logs.google.com:777/os//").
+    stub_request(:head, "https://logs.google.com:777/os/").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
     # check if template exists
-    stub_request(:get, "https://logs.google.com:777/os//#{endpoint}/myapp_alias_template-test.template").
+    stub_request(:get, "https://logs.google.com:777/os/#{endpoint}/myapp_alias_template-test.template").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 404, :body => "", :headers => {})
     # creation
-    stub_request(:put, "https://logs.google.com:777/os//#{endpoint}/myapp_alias_template-test.template").
+    stub_request(:put, "https://logs.google.com:777/os/#{endpoint}/myapp_alias_template-test.template").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
 
-    stub_request(:put, "https://logs.google.com:777/os//%3Cfluentd-test-default-000001%3E").
+    stub_request(:put, "https://logs.google.com:777/os/%3Cfluentd-test-default-000001%3E").
       to_return(status: 200, body: "", headers: {})
 
     driver(config)
 
-    stub_opensearch("https://logs.google.com:777/os//_bulk")
-    stub_opensearch_info("https://logs.google.com:777/os//")
+    stub_opensearch("https://logs.google.com:777/os/_bulk")
+    stub_opensearch_info("https://logs.google.com:777/os/")
     driver.run(default_tag: 'test.template') do
       driver.feed(sample_record)
     end
 
-    assert_requested(:put, "https://logs.google.com:777/os//#{endpoint}/myapp_alias_template-test.template", times: 1)
+    assert_requested(:put, "https://logs.google.com:777/os/#{endpoint}/myapp_alias_template-test.template", times: 1)
   end
 
   # A customize_template value can come from a tag or a record field.
@@ -1281,21 +1281,21 @@ class OpenSearchOutputTest < Test::Unit::TestCase
     }
 
     # connection start
-    stub_request(:head, "https://logs-test.google.com:777/os//").
+    stub_request(:head, "https://logs-test.google.com:777/os/").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
     # check if template exists
-    stub_request(:get, "https://logs-test.google.com:777/os//#{endpoint}/logstash").
+    stub_request(:get, "https://logs-test.google.com:777/os/#{endpoint}/logstash").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 404, :body => "", :headers => {})
-    stub_request(:put, "https://logs-test.google.com:777/os//#{endpoint}/logstash").
+    stub_request(:put, "https://logs-test.google.com:777/os/#{endpoint}/logstash").
       with(basic_auth: ['john', 'doe']).
       to_return(status: 200, body: "", headers: {})
 
     driver(config)
 
-    stub_opensearch("https://logs-test.google.com:777/os//_bulk")
-    stub_opensearch_info("https://logs-test.google.com:777/os//")
+    stub_opensearch("https://logs-test.google.com:777/os/_bulk")
+    stub_opensearch_info("https://logs-test.google.com:777/os/")
     driver.run(default_tag: 'test') do
       driver.feed(sample_record)
     end
@@ -1326,22 +1326,22 @@ class OpenSearchOutputTest < Test::Unit::TestCase
     }
 
     # connection start
-    stub_request(:head, "https://logs.google.com:777/os//").
+    stub_request(:head, "https://logs.google.com:777/os/").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
     # check if template exists
-    stub_request(:get, "https://logs.google.com:777/os//#{endpoint}/logstash").
+    stub_request(:get, "https://logs.google.com:777/os/#{endpoint}/logstash").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
     # creation
-    stub_request(:put, "https://logs.google.com:777/os//#{endpoint}/logstash").
+    stub_request(:put, "https://logs.google.com:777/os/#{endpoint}/logstash").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
-    stub_opensearch_info("https://logs.google.com:777/os//")
+    stub_opensearch_info("https://logs.google.com:777/os/")
 
     driver(config)
 
-    assert_requested(:put, "https://logs.google.com:777/os//#{endpoint}/logstash", times: 1)
+    assert_requested(:put, "https://logs.google.com:777/os/#{endpoint}/logstash", times: 1)
   end
 
   data("legacy_template" => [true, "_template"],
@@ -1370,22 +1370,22 @@ class OpenSearchOutputTest < Test::Unit::TestCase
     }
 
     # connection start
-    stub_request(:head, "https://logs.google.com:777/os//").
+    stub_request(:head, "https://logs.google.com:777/os/").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
     # check if template exists
-    stub_request(:get, "https://logs.google.com:777/os//#{endpoint}/myapp_alias_template").
+    stub_request(:get, "https://logs.google.com:777/os/#{endpoint}/myapp_alias_template").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
     # creation
-    stub_request(:put, "https://logs.google.com:777/os//#{endpoint}/myapp_alias_template").
+    stub_request(:put, "https://logs.google.com:777/os/#{endpoint}/myapp_alias_template").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
-    stub_opensearch_info("https://logs.google.com:777/os//")
+    stub_opensearch_info("https://logs.google.com:777/os/")
 
     driver(config)
 
-    assert_requested(:put, "https://logs.google.com:777/os//#{endpoint}/myapp_alias_template", times: 1)
+    assert_requested(:put, "https://logs.google.com:777/os/#{endpoint}/myapp_alias_template", times: 1)
   end
 
   def test_template_create_invalid_filename
@@ -1401,14 +1401,14 @@ class OpenSearchOutputTest < Test::Unit::TestCase
     }
 
     # connection start
-    stub_request(:head, "https://logs.google.com:777/os//").
+    stub_request(:head, "https://logs.google.com:777/os/").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
     # check if template exists
-    stub_request(:get, "https://logs.google.com:777/os//_template/logstash").
+    stub_request(:get, "https://logs.google.com:777/os/_template/logstash").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 404, :body => "", :headers => {})
-    stub_opensearch_info("https://logs.google.com:777/os//")
+    stub_opensearch_info("https://logs.google.com:777/os/")
 
     assert_raise(RuntimeError) {
       driver(config)
@@ -1441,24 +1441,24 @@ class OpenSearchOutputTest < Test::Unit::TestCase
     }
 
     # connection start
-    stub_request(:head, "https://logs-test.google.com:777/os//").
+    stub_request(:head, "https://logs-test.google.com:777/os/").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
     # check if template exists
-    stub_request(:get, "https://logs-test.google.com:777/os//#{endpoint}/logstash").
+    stub_request(:get, "https://logs-test.google.com:777/os/#{endpoint}/logstash").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 404, :body => "", :headers => {})
-    stub_request(:put, "https://logs-test.google.com:777/os//#{endpoint}/logstash").
+    stub_request(:put, "https://logs-test.google.com:777/os/#{endpoint}/logstash").
       with(basic_auth: ['john', 'doe']).
       to_return(status: 200, body: "", headers: {})
-    stub_request(:post, "https://logs-test.google.com:777/os//_bulk").
+    stub_request(:post, "https://logs-test.google.com:777/os/_bulk").
       with(basic_auth: ['john', 'doe']).
       to_return(status: 200, body: "", headers: {})
 
     driver(config)
 
-    stub_opensearch("https://logs-test.google.com:777/os//_bulk")
-    stub_opensearch_info("https://logs-test.google.com:777/os//")
+    stub_opensearch("https://logs-test.google.com:777/os/_bulk")
+    stub_opensearch_info("https://logs-test.google.com:777/os/")
     driver.run(default_tag: 'test') do
       driver.feed(sample_record)
     end
@@ -1490,12 +1490,12 @@ class OpenSearchOutputTest < Test::Unit::TestCase
 
     connection_resets = 0
     # check if template exists
-    stub_request(:get, "https://logs.google.com:778/os//#{endpoint}/logstash")
+    stub_request(:get, "https://logs.google.com:778/os/#{endpoint}/logstash")
       .with(basic_auth: ['john', 'doe']) do |req|
       connection_resets += 1
       raise Faraday::ConnectionFailed, "Test message"
     end
-    stub_opensearch_info("https://logs.google.com:778/os//")
+    stub_opensearch_info("https://logs.google.com:778/os/")
 
     assert_raise(Fluent::Plugin::OpenSearchError::RetryableOperationExhaustedFailure) do
       driver(config)
@@ -1528,12 +1528,12 @@ class OpenSearchOutputTest < Test::Unit::TestCase
     }
 
     retries = 0
-    stub_request(:get, "https://logs.google.com:778/os//#{endpoint}/logstash")
+    stub_request(:get, "https://logs.google.com:778/os/#{endpoint}/logstash")
       .with(basic_auth: ['john', 'doe']) do |req|
       retries += 1
       raise error
     end
-    stub_opensearch_info("https://logs.google.com:778/os//")
+    stub_opensearch_info("https://logs.google.com:778/os/")
 
     assert_raise(Fluent::Plugin::OpenSearchError::RetryableOperationExhaustedFailure) do
       driver(config)
@@ -1569,12 +1569,12 @@ class OpenSearchOutputTest < Test::Unit::TestCase
 
     connection_resets = 0
     # check if template exists
-    stub_request(:get, "https://logs.google.com:778/os//#{endpoint}/logstash")
+    stub_request(:get, "https://logs.google.com:778/os/#{endpoint}/logstash")
       .with(basic_auth: ['john', 'doe']) do |req|
       connection_resets += 1
       raise Faraday::ConnectionFailed, "Test message"
     end
-    stub_opensearch_info("https://logs.google.com:778/os//")
+    stub_opensearch_info("https://logs.google.com:778/os/")
 
     driver(config)
 
@@ -1603,37 +1603,37 @@ class OpenSearchOutputTest < Test::Unit::TestCase
       use_legacy_template #{use_legacy_template_flag}
     }
 
-    stub_request(:head, "https://logs.google.com:777/os//").
+    stub_request(:head, "https://logs.google.com:777/os/").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
      # check if template exists
-    stub_request(:get, "https://logs.google.com:777/os//#{endpoint}/logstash1").
+    stub_request(:get, "https://logs.google.com:777/os/#{endpoint}/logstash1").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 404, :body => "", :headers => {})
-    stub_request(:get, "https://logs.google.com:777/os//#{endpoint}/logstash2").
+    stub_request(:get, "https://logs.google.com:777/os/#{endpoint}/logstash2").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 404, :body => "", :headers => {})
 
-    stub_request(:get, "https://logs.google.com:777/os//#{endpoint}/logstash3").
+    stub_request(:get, "https://logs.google.com:777/os/#{endpoint}/logstash3").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {}) #exists
 
-    stub_request(:put, "https://logs.google.com:777/os//#{endpoint}/logstash1").
+    stub_request(:put, "https://logs.google.com:777/os/#{endpoint}/logstash1").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
-    stub_request(:put, "https://logs.google.com:777/os//#{endpoint}/logstash2").
+    stub_request(:put, "https://logs.google.com:777/os/#{endpoint}/logstash2").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
-    stub_request(:put, "https://logs.google.com:777/os//#{endpoint}/logstash3").
+    stub_request(:put, "https://logs.google.com:777/os/#{endpoint}/logstash3").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
-    stub_opensearch_info("https://logs.google.com:777/os//")
+    stub_opensearch_info("https://logs.google.com:777/os/")
 
     driver(config)
 
-    assert_requested( :put, "https://logs.google.com:777/os//#{endpoint}/logstash1", times: 1)
-    assert_requested( :put, "https://logs.google.com:777/os//#{endpoint}/logstash2", times: 1)
-    assert_not_requested(:put, "https://logs.google.com:777/os//#{endpoint}/logstash3") #exists
+    assert_requested( :put, "https://logs.google.com:777/os/#{endpoint}/logstash1", times: 1)
+    assert_requested( :put, "https://logs.google.com:777/os/#{endpoint}/logstash2", times: 1)
+    assert_not_requested(:put, "https://logs.google.com:777/os/#{endpoint}/logstash3") #exists
   end
 
   data("legacy_template" => [true, "_template"],
@@ -1659,36 +1659,36 @@ class OpenSearchOutputTest < Test::Unit::TestCase
       use_legacy_template #{use_legacy_template_flag}
     }
 
-    stub_request(:head, "https://logs.google.com:777/os//").
+    stub_request(:head, "https://logs.google.com:777/os/").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
      # check if template exists
-    stub_request(:get, "https://logs.google.com:777/os//#{endpoint}/logstash1").
+    stub_request(:get, "https://logs.google.com:777/os/#{endpoint}/logstash1").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
-    stub_request(:get, "https://logs.google.com:777/os//#{endpoint}/logstash2").
+    stub_request(:get, "https://logs.google.com:777/os/#{endpoint}/logstash2").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
-    stub_request(:get, "https://logs.google.com:777/os//#{endpoint}/logstash3").
+    stub_request(:get, "https://logs.google.com:777/os/#{endpoint}/logstash3").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {}) #exists
 
-    stub_request(:put, "https://logs.google.com:777/os//#{endpoint}/logstash1").
+    stub_request(:put, "https://logs.google.com:777/os/#{endpoint}/logstash1").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
-    stub_request(:put, "https://logs.google.com:777/os//#{endpoint}/logstash2").
+    stub_request(:put, "https://logs.google.com:777/os/#{endpoint}/logstash2").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
-    stub_request(:put, "https://logs.google.com:777/os//#{endpoint}/logstash3").
+    stub_request(:put, "https://logs.google.com:777/os/#{endpoint}/logstash3").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
-    stub_opensearch_info("https://logs.google.com:777/os//")
+    stub_opensearch_info("https://logs.google.com:777/os/")
 
     driver(config)
 
-    assert_requested(:put, "https://logs.google.com:777/os//#{endpoint}/logstash1", times: 1)
-    assert_requested(:put, "https://logs.google.com:777/os//#{endpoint}/logstash2", times: 1)
-    assert_requested(:put, "https://logs.google.com:777/os//#{endpoint}/logstash3", times: 1)
+    assert_requested(:put, "https://logs.google.com:777/os/#{endpoint}/logstash1", times: 1)
+    assert_requested(:put, "https://logs.google.com:777/os/#{endpoint}/logstash2", times: 1)
+    assert_requested(:put, "https://logs.google.com:777/os/#{endpoint}/logstash3", times: 1)
   end
 
   data("legacy_template" => [true, "_template"],
@@ -1715,37 +1715,37 @@ class OpenSearchOutputTest < Test::Unit::TestCase
       use_legacy_template #{use_legacy_template_flag}
     }
     # connection start
-    stub_request(:head, "https://logs.google.com:777/os//").
+    stub_request(:head, "https://logs.google.com:777/os/").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
     # check if template exists
-    stub_request(:get, "https://logs.google.com:777/os//#{endpoint}/logstash").
+    stub_request(:get, "https://logs.google.com:777/os/#{endpoint}/logstash").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 404, :body => "", :headers => {})
-    stub_request(:get, "https://logs.google.com:777/os//#{endpoint}/logstash1").
+    stub_request(:get, "https://logs.google.com:777/os/#{endpoint}/logstash1").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 404, :body => "", :headers => {})
-    stub_request(:get, "https://logs.google.com:777/os//#{endpoint}/logstash2").
+    stub_request(:get, "https://logs.google.com:777/os/#{endpoint}/logstash2").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 404, :body => "", :headers => {})
     #creation
-    stub_request(:put, "https://logs.google.com:777/os//#{endpoint}/logstash").
+    stub_request(:put, "https://logs.google.com:777/os/#{endpoint}/logstash").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
-    stub_request(:put, "https://logs.google.com:777/os//#{endpoint}/logstash1").
+    stub_request(:put, "https://logs.google.com:777/os/#{endpoint}/logstash1").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
-    stub_request(:put, "https://logs.google.com:777/os//#{endpoint}/logstash2").
+    stub_request(:put, "https://logs.google.com:777/os/#{endpoint}/logstash2").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
-    stub_opensearch_info("https://logs.google.com:777/os//")
+    stub_opensearch_info("https://logs.google.com:777/os/")
 
     driver(config)
 
-    assert_requested(:put, "https://logs.google.com:777/os//#{endpoint}/logstash", times: 1)
+    assert_requested(:put, "https://logs.google.com:777/os/#{endpoint}/logstash", times: 1)
 
-    assert_requested(:put, "https://logs.google.com:777/os//#{endpoint}/logstash1")
-    assert_requested(:put, "https://logs.google.com:777/os//#{endpoint}/logstash2")
+    assert_requested(:put, "https://logs.google.com:777/os/#{endpoint}/logstash1")
+    assert_requested(:put, "https://logs.google.com:777/os/#{endpoint}/logstash2")
   end
 
   data("legacy_template" => [true, "_template"],
@@ -1769,31 +1769,31 @@ class OpenSearchOutputTest < Test::Unit::TestCase
       templates       {"logstash1":"#{template_file}", "logstash2":"/abc" }
       use_legacy_template #{use_legacy_template_flag}
     }
-    stub_request(:head, "https://logs.google.com:777/os//").
+    stub_request(:head, "https://logs.google.com:777/os/").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
      # check if template exists
-    stub_request(:get, "https://logs.google.com:777/os//#{endpoint}/logstash1").
+    stub_request(:get, "https://logs.google.com:777/os/#{endpoint}/logstash1").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 404, :body => "", :headers => {})
-    stub_request(:get, "https://logs.google.com:777/os//#{endpoint}/logstash2").
+    stub_request(:get, "https://logs.google.com:777/os/#{endpoint}/logstash2").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 404, :body => "", :headers => {})
 
-    stub_request(:put, "https://logs.google.com:777/os//#{endpoint}/logstash1").
+    stub_request(:put, "https://logs.google.com:777/os/#{endpoint}/logstash1").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
-    stub_request(:put, "https://logs.google.com:777/os//#{endpoint}/logstash2").
+    stub_request(:put, "https://logs.google.com:777/os/#{endpoint}/logstash2").
       with(basic_auth: ['john', 'doe']).
       to_return(:status => 200, :body => "", :headers => {})
-    stub_opensearch_info("https://logs.google.com:777/os//")
+    stub_opensearch_info("https://logs.google.com:777/os/")
 
     assert_raise(RuntimeError) {
       driver(config)
     }
 
-    assert_requested(:put, "https://logs.google.com:777/os//#{endpoint}/logstash1", times: 1)
-    assert_not_requested(:put, "https://logs.google.com:777/os//#{endpoint}/logstash2")
+    assert_requested(:put, "https://logs.google.com:777/os/#{endpoint}/logstash1", times: 1)
+    assert_not_requested(:put, "https://logs.google.com:777/os/#{endpoint}/logstash2")
   end
 
   def test_legacy_hosts_list
@@ -2925,6 +2925,25 @@ class OpenSearchOutputTest < Test::Unit::TestCase
       driver.feed(sample_record)
     end
     assert_requested(elastic_request)
+  end
+
+  data("path in hosts" => ["hosts http://localhost:9200/os/", "/os"],
+       "path parameter" => ["path /os/", "/os"],
+       "root path" => ["path /", ""])
+  def test_bulk_with_trailing_slash((host_config, path))
+    d = driver(host_config)
+    url = "http://localhost:9200#{path}"
+    stub_opensearch_info("#{url}/")
+    stub_opensearch_info("#{url}//")
+    bulk = stub_opensearch("#{url}/_bulk")
+
+    client = d.instance.client
+    assert_same(client, d.instance.client)
+    d.run(default_tag: 'test') do
+      d.feed(sample_record)
+    end
+
+    assert_requested(bulk)
   end
 
   def test_writes_to_multi_hosts
