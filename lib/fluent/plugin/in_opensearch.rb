@@ -221,19 +221,28 @@ module Fluent::Plugin
     end
 
     def reachable_host?(host)
+      url = "#{host[:scheme]}://#{host[:host]}:#{host[:port]}#{host[:path]}"
+      # Net::HTTP fails on a number or a boolean. It also decompresses the
+      # response only when it sets Accept-Encoding itself.
+      headers = { 'Content-Type' => "application/json" }.merge(@custom_headers)
+      headers.delete_if { |key, _| key.casecmp?('Accept-Encoding') }
+      headers.transform_values! { |value| value.nil? || value.is_a?(Array) ? value : value.to_s }
       client = OpenSearch::Client.new(
-        host: ["#{host[:scheme]}://#{host[:host]}:#{host[:port]}"],
+        host: [url],
         user: host[:user],
         password: host[:password],
         reload_connections: @reload_connections,
         request_timeout: @request_timeout,
         resurrect_after: @resurrect_after,
         reload_on_failure: @reload_on_failure,
-        transport_options: { ssl: { verify: @ssl_verify, ca_file: @ca_file, version: @ssl_version } }
+        transport_options: {
+          headers: headers,
+          ssl: { verify: @ssl_verify, ca_file: @ca_file, version: @ssl_version }
+        }
       )
       client.ping
     rescue => e
-      log.warn "Failed to connect to #{host[:scheme]}://#{host[:host]}:#{host[:port]}: #{e.message}"
+      log.warn "Failed to connect to #{url}: #{e.message}"
       false
     end
 

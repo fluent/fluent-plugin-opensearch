@@ -289,7 +289,7 @@ docinfo false
 
 ### check_connection
 
-The parameter for checking on connection availability with Elasticsearch or Opensearch hosts. The default value is `true`.
+The parameter for checking on connection availability with Elasticsearch or Opensearch hosts. The check includes the path of a host, if one is set. The default value is `true`.
 
 ```
 check_connection true

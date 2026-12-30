@@ -433,6 +433,106 @@ class OpenSearchInputTest < Test::Unit::TestCase
     assert_equal(9201, rebuilt.transport.transport.hosts.first[:port])
   end
 
+  data("path in hosts" => ["hosts http://localhost:9200/os/", "http://localhost:9200/os/"],
+       "path parameter" => ["path /os/", "http://localhost:9200/os/"],
+       "no path" => ["hosts http://localhost:9200", "http://localhost:9200/"])
+  def test_check_connection_pings_host_path((host_config, ping_url))
+    stub_request(:any, "http://localhost:9200/").to_return(status: 404)
+    stub_elastic_info(ping_url)
+    ping = stub_request(:head, ping_url).to_return(status: 200)
+
+    instance = driver(%[
+      tag raw.opensearch
+      #{host_config}
+    ]).instance
+
+    assert_equal(1, instance.get_connection_options[:hosts].size)
+    assert_requested(ping)
+  end
+
+  def test_check_connection_sends_custom_headers
+    ping_url = "http://localhost:9200/os/"
+    stub_request(:any, ping_url).to_return(status: 401)
+    stub_request(:any, ping_url).with(headers: { 'X-Auth' => 'secret' }).
+      to_return(status: 200,
+                body: '{"version":{"number":"2.19.1","distribution":"opensearch"}}',
+                headers: { 'Content-Type' => 'application/json' })
+
+    instance = driver(%[
+      tag raw.opensearch
+      hosts http://localhost:9200/os
+      custom_headers {"X-Auth":"secret"}
+    ]).instance
+
+    assert_equal(1, instance.get_connection_options[:hosts].size)
+    assert_equal({ 'X-Auth' => 'secret' }, instance.custom_headers)
+  end
+
+  data("integer value" => ['{"X-Tenant-Id":1}', { 'X-Tenant-Id' => '1' }],
+       "boolean value" => ['{"X-Internal":true}', { 'X-Internal' => 'true' }],
+       "gzip" => ['{"Accept-Encoding":"gzip"}', {}],
+       "deflate" => ['{"Accept-Encoding":"deflate"}', {}],
+       "X-Content-Type-Options" => ['{"X-Content-Type-Options":"nosniff"}', { 'X-Content-Type-Options' => 'nosniff' }])
+  def test_check_connection_accepts_headers_used_by_search((custom_headers, sent_headers))
+    ping_url = "http://localhost:9200/"
+    info = '{"version":{"number":"2.19.1","distribution":"opensearch"}}'
+    json = { 'Content-Type' => 'application/json' }
+    stub_request(:any, ping_url).to_return(status: 400)
+    stub_request(:any, ping_url).with(headers: json).
+      to_return(status: 200, body: info, headers: json)
+    { 'gzip' => Zlib.gzip(info), 'deflate' => Zlib.deflate(info) }.each do |encoding, body|
+      stub_request(:any, ping_url).with(headers: json.merge('Accept-Encoding' => encoding)).
+        to_return(status: 200, body: body, headers: json.merge('Content-Encoding' => encoding))
+    end
+
+    instance = driver(%[
+      tag raw.opensearch
+      hosts http://localhost:9200
+      custom_headers #{custom_headers}
+    ]).instance
+
+    assert_equal(1, instance.get_connection_options[:hosts].size)
+    assert_requested(:get, ping_url, headers: json.merge(sent_headers))
+    assert_requested(:head, ping_url, headers: json.merge(sent_headers))
+  end
+
+  def test_check_connection_failure_logs_host_path
+    stub_request(:any, "http://localhost:9200/").to_return(status: 404)
+    stub_elastic_info("http://localhost:9200/os/")
+    stub_request(:head, "http://localhost:9200/os/").to_return(status: 403)
+
+    d = driver(%[
+      tag raw.opensearch
+      hosts http://localhost:9200/os
+    ])
+
+    assert_empty(d.instance.get_connection_options[:hosts])
+    assert_include(d.logs.join, "Failed to connect to http://localhost:9200/os: ")
+  end
+
+  def test_emit_with_check_connection_and_path_in_hosts
+    stub_request(:any, "http://localhost:9200/").to_return(status: 404)
+    stub_elastic_info("http://localhost:9200/os/")
+    stub_request(:head, "http://localhost:9200/os/").to_return(status: 200)
+    stub_request(@http_method, "http://localhost:9200/os/fluentd/_search?scroll=1m&size=1000").
+      with(body: "{\"sort\":[\"_doc\"]}").
+      to_return(status: 200, body: sample_response.to_s,
+                headers: {'Content-Type' => 'application/json'})
+
+    driver(%[
+      tag raw.opensearch
+      interval 2
+      hosts http://localhost:9200/os
+      retry_forever false
+      retry_max_times 0
+    ])
+    driver.run(expect_emits: 1, timeout: 10)
+    expected = {"message"    => "Hi from Fluentd!",
+                "@timestamp" => "2019-11-14T16:45:10.559841000+09:00"}
+    event = driver.events.map {|e| e.last}.last
+    assert_equal expected, event
+  end
+
   def test_emit
     stub_request(@http_method, "http://localhost:9200/fluentd/_search?scroll=1m&size=1000").
       with(body: "{\"sort\":[\"_doc\"]}").
