@@ -1130,11 +1130,15 @@ class OpenSearchOutputDataStreamTest < Test::Unit::TestCase
     flexmock(d.instance.router).should_receive(:emit_error_event).and_return { |_tag, _time, record, e|
       errors << [record['message'], e.message[/status \d+/]]
     }
-    yield d.instance, requests if block_given?
-    d.run(default_tag: tag) do
+    stopping = yield d.instance, requests if block_given?
+    d.run(default_tag: tag, shutdown: false) do
       record_count.times { |i| d.feed(event_time, { 'message' => i }) }
     end
+    # The buffer must not be closed while a test still runs before_shutdown.
+    stopping.join if Thread === stopping # flexmock objects can answer true to is_a?
     [requests, errors]
+  ensure
+    d&.instance_shutdown
   end
 
   def test_bulk_error_retries_only_temporarily_failed_items

@@ -4575,11 +4575,13 @@ class OpenSearchOutputTest < Test::Unit::TestCase
       entered.pop
       yield driver.instance, release, errors
     end
-    driver.run(default_tag: 'test') do
+    driver.run(default_tag: 'test', shutdown: false) do
       driver.feed('k' => '1')
       driver.feed('k' => '2')
     end
     stopping.value
+  ensure
+    driver.instance_shutdown
   end
 
   # The router is set to nil in after_shutdown, so before_shutdown must wait until every failed record is emitted.
