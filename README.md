@@ -756,6 +756,12 @@ routing_key a_routing
 remove_keys a_parent, a_routing # a_parent and a_routing fields won't be sent to opensearch
 ```
 
+The keys can also be given as a JSON array, or as a list in a YAML configuration:
+
+```
+remove_keys ["a_parent", "a_routing"]
+```
+
 ### remove_keys_on_update
 
 Remove keys on update will not update the configured keys in opensearch when a record is being updated.
@@ -767,6 +773,8 @@ updated, if the record does not exist (by id) then all of the keys are indexed.
 ```
 remove_keys_on_update foo,bar
 ```
+
+As with `remove_keys`, a JSON array such as `["foo", "bar"]` or a YAML list works too.
 
 ### remove_keys_on_update_key
 
