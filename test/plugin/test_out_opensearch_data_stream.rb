@@ -953,17 +953,19 @@ class OpenSearchOutputDataStreamTest < Test::Unit::TestCase
     })
   end
 
-  def test_unreadable_nested_id_key_is_emitted_as_error_event
+  # Before fluent/fluentd#5657, Fluentd raises an error for this key, and the record goes to @ERROR.
+  # After it, the key is treated as missing, and the record is sent without `_id`.
+  def test_unreadable_nested_id_key_does_not_block_valid_records
     stub_default
     stub_bulk_feed
     driver(id_key_conf('nested.request_id')).run(default_tag: 'test') do
       driver.feed({'message' => 'good', 'nested' => {'request_id' => '42'}})
       driver.feed({'message' => 'bad', 'nested' => 'plain-string'})
     end
-    assert_equal 1, @bulk_records
-    assert_equal({'_id' => '42'}, index_cmds[0]['create'])
-    assert_equal 1, driver.error_events.size
-    assert_equal 'bad', driver.error_events[0][2]['message']
+    sent = index_cmds.each_slice(2).map { |action, body| [body['message'], action['create']] }
+    failed = driver.error_events.map { |_tag, _time, record| record['message'] }
+    assert_equal ['good', {'_id' => '42'}], sent.shift
+    assert_include [[[], ['bad']], [[['bad', {}]], []]], [sent, failed]
   end
 
   def test_record_that_cannot_be_dumped_leaves_no_action_line
