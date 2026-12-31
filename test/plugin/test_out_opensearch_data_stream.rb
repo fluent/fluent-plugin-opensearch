@@ -343,11 +343,11 @@ class OpenSearchOutputDataStreamTest < Test::Unit::TestCase
       password         default_password
       data_stream_name default
     }
-    stub_opensearch_info("https://host1:443/elastic//", "1.2.2",
+    stub_opensearch_info("https://host1:443/elastic/", "1.2.2",
                          {'Authorization'=>"Basic #{Base64.encode64('john:password').split.first}"})
     stub_opensearch_info("http://host2/default_path/_data_stream/default", "1.2.2",
                          {'Authorization'=>"Basic #{Base64.encode64('john:password').split.first}"})
-    stub_existent_data_stream?("default", "https://host1/elastic/")
+    stub_existent_data_stream?("default", "https://host1/elastic")
     instance = driver(config).instance
 
     assert_equal 2, instance.get_connection_options[:hosts].length
@@ -534,6 +534,32 @@ class OpenSearchOutputDataStreamTest < Test::Unit::TestCase
       driver.feed(sample_record)
     end
     assert_equal 1, @bulk_records
+  end
+
+  data("path in hosts" => ["hosts http://localhost:9200/os/", "/os"],
+       "path parameter" => ["path /os/", "/os"],
+       "root path" => ["path /", ""])
+  def test_bulk_with_trailing_slash((host_config, path))
+    url = "http://localhost:9200#{path}"
+    # Let configuration finish with either path so the test exercises the bulk request.
+    stub_opensearch_info("#{url}/")
+    stub_opensearch_info("#{url}//")
+    stub_existent_data_stream?("foo", url)
+    stub_existent_data_stream?("foo", "#{url}/")
+    bulk = stub_request(:post, "#{url}/foo/_bulk").
+      to_return(status: 200, body: '{"errors":false}', headers: {'Content-Type' => 'application/json'})
+
+    d = driver(%[
+      data_stream_name foo
+      #{host_config}
+    ])
+    client = d.instance.client
+    assert_same(client, d.instance.client)
+    d.run(default_tag: 'test') do
+      d.feed(sample_record)
+    end
+
+    assert_requested(bulk)
   end
 
   def test_placeholder_writes_to_multi_hosts

@@ -556,6 +556,31 @@ class OpenSearchInputTest < Test::Unit::TestCase
     assert_equal expected, event
   end
 
+  data("path in hosts" => ["hosts http://localhost:9200/os/", "/os"],
+       "path parameter" => ["path /os/", "/os"],
+       "root path" => ["path /", ""])
+  def test_search_with_trailing_slash((host_config, path))
+    url = "http://localhost:9200#{path}"
+    stub_elastic_info("#{url}/")
+    stub_elastic_info("#{url}//")
+    search = stub_request(@http_method, "#{url}/fluentd/_search?scroll=1m&size=1000").
+      to_return(status: 200, body: sample_response,
+                headers: {'Content-Type' => 'application/json'})
+
+    d = driver(CONFIG + "#{host_config}\n")
+    client = d.instance.client
+    assert_same(client, d.instance.client)
+    d.run(expect_emits: 1, timeout: 10)
+
+    assert_requested(search)
+  end
+
+  def test_client_trims_trailing_slashes_of_every_host
+    client = driver(CONFIG + "hosts http://localhost:9200/a//,http://localhost:9201/b/,http://localhost:9202/\n").instance.client
+
+    assert_equal(['/a', '/b', ''], client.transport.transport.hosts.map { |host| host.fetch(:path) })
+  end
+
   def test_emit
     stub_request(@http_method, "http://localhost:9200/fluentd/_search?scroll=1m&size=1000").
       with(body: "{\"sort\":[\"_doc\"]}").
