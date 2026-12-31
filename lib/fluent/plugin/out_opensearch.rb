@@ -252,6 +252,8 @@ module Fluent::Plugin
     # error like 503 come back to this buffer, so that might never end.
     def flush_buffered_chunks
       return unless @buffer_config.flush_thread_count > 0
+      # Fluentd can stop an output that never started. Nothing would empty its queue.
+      return if @output_flush_threads.nil? || @output_flush_threads.empty?
 
       @buffer.enqueue_all(true)
       chunks = @buffer.queue.dup
