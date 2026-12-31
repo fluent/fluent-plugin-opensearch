@@ -62,7 +62,7 @@ module Fluent::Plugin
     config_param :scroll, :string, :default => "1m"
     config_param :size, :integer, :default => 1000
     config_param :num_slices, :integer, :default => 1
-    config_param :interval, :size, :default => 5
+    config_param :interval, :time, :default => 5
     config_param :repeat, :bool, :default => true
     config_param :http_backend, :enum, list: [:excon, :typhoeus], :default => :excon
     config_param :request_timeout, :time, :default => 5

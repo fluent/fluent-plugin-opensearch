@@ -236,6 +236,19 @@ class OpenSearchInputTest < Test::Unit::TestCase
     assert_false instance.docinfo
   end
 
+  data("seconds" => ["30s", 30],
+       "minutes" => ["10m", 600],
+       "hours" => ["1h", 3600])
+  def test_configure_interval_with_time_unit((interval, expected))
+    instance = driver(%[
+      tag raw.opensearch
+      interval #{interval}
+      check_connection false
+    ]).instance
+
+    assert_equal(expected, instance.interval)
+  end
+
   def test_configure_client_chain_for_excon
     config = %{
       tag raw.opensearch
