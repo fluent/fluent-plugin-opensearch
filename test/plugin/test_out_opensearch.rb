@@ -28,6 +28,7 @@ require_relative '../helper'
 require 'date'
 require 'fluent/test/helpers'
 require 'json'
+require 'tmpdir'
 require 'fluent/test/driver/output'
 require 'flexmock/test_unit'
 require 'fluent/plugin/out_opensearch'
@@ -4626,6 +4627,255 @@ class OpenSearchOutputTest < Test::Unit::TestCase
     end
     assert_equal(['1'], driver.error_events.map { |e| e[2]['k'] })
     assert_equal(['2'], driver.events.select { |tag, _time, _record| tag == 'retry' }.map { |_tag, _time, record| record['k'] })
+  end
+
+  # Runs a write of two rejected records until it is blocked at the given step. Then yields the
+  # plugin, the queue that releases the write and the emitted records. Returns the result of the block.
+  def with_blocked_write(blocked_at, buffer = '')
+    driver.configure("index_name test\n#{buffer}")
+    stub_opensearch_info
+    entered = Queue.new
+    release = Queue.new
+    block = -> { entered << true; release.pop }
+    item = {'index' => {'_index' => 'test', 'status' => 400, 'error' => {'type' => 'mapper_parsing_exception', 'reason' => 'bad'}}}
+    stub_request(:post, 'http://localhost:9200/_bulk').to_return do |_req|
+      block.call if blocked_at == :request
+      {:status => 200, :headers => {'Content-Type' => 'json'}, :body => {'errors' => true, 'items' => [item, item]}.to_json}
+    end
+    errors = []
+    router = flexmock('router')
+    router.should_receive(:emit_error_event).and_return do |_tag, _time, record, _e|
+      block.call if blocked_at == :emit && errors.empty?
+      errors << record['k']
+    end
+    driver.instance.define_singleton_method(:router) { router }
+    retrying = nil
+    driver.instance.define_singleton_method(:template_installation) do |*_args|
+      retry_operate(1) do
+        block.call if blocked_at == :template
+        if blocked_at == :template_retry && retrying.nil?
+          retrying = Thread.current
+          raise Timeout::Error
+        end
+      end
+    end
+    driver.instance.define_singleton_method(:sleep) { |seconds| Thread.current == retrying ? block.call : super(seconds) }
+    stopping = Thread.new do
+      entered.pop
+      yield driver.instance, release, errors
+    end
+    driver.run(default_tag: 'test', shutdown: false) do
+      driver.feed('k' => '1')
+      driver.feed('k' => '2')
+    end
+    stopping.value
+  ensure
+    driver.instance_shutdown
+  end
+
+  # The router is set to nil in after_shutdown, so before_shutdown must wait until every failed record is emitted.
+  data('a template request' => :template, 'a bulk request' => :request, 'the error events' => :emit)
+  def test_before_shutdown_waits_for(blocked_at)
+    waited, emitted = with_blocked_write(blocked_at) do |plugin, release, errors|
+      before_shutdown = Thread.new { plugin.before_shutdown; errors.dup }
+      waited = before_shutdown.join(0.5).nil?
+      release << true
+      [waited, before_shutdown.value]
+    end
+    assert_true waited, 'before_shutdown must wait for the write'
+    assert_equal ['1', '2'], emitted
+  end
+
+  def test_before_shutdown_waits_for_a_write_that_the_flush_at_shutdown_starts
+    order = []
+    with_blocked_write(:emit) do |plugin, release, _errors|
+      # The chunk is still written when force_flush returns.
+      started = Queue.new
+      finish = Queue.new
+      plugin.define_singleton_method(:force_flush) do
+        Thread.new { start_write; started << true; finish.pop; order << :write; end_write }
+        started.pop
+      end
+      before_shutdown = Thread.new { plugin.before_shutdown; order << :before_shutdown }
+      release << true
+      before_shutdown.join(0.5)
+      finish << true
+      before_shutdown.join
+    end
+    assert_equal [:write, :before_shutdown], order
+  end
+
+  # Another output can send its failed records to this one during the wait.
+  def test_before_shutdown_flushes_the_records_that_arrive_during_the_wait
+    emitted = with_blocked_write(:emit, "<buffer>\nflush_thread_burst_interval 0\n</buffer>") do |plugin, release, errors|
+      before_shutdown = Thread.new { plugin.before_shutdown }
+      before_shutdown.join(0.5)
+      plugin.emit_events('test', Fluent::ArrayEventStream.new([[0, { 'k' => '3' }], [0, { 'k' => '4' }]]))
+      release << true
+      before_shutdown.join
+      errors
+    end
+    assert_equal ['1', '2', '3', '4'], emitted
+  end
+
+  def test_before_shutdown_does_not_wait_for_writes_that_start_later
+    ended = with_blocked_write(:emit) do |plugin, release, _errors|
+      before_shutdown = Thread.new { plugin.before_shutdown }
+      before_shutdown.join(0.5)
+      plugin.start_write
+      release << true
+      ended = !before_shutdown.join(10).nil?
+      plugin.end_write
+      ended
+    end
+    assert_true ended, 'before_shutdown must end while another write runs'
+  end
+
+  # Fluentd sends the chunk again after the restart.
+  def test_before_shutdown_does_not_wait_for_a_write_with_a_file_buffer
+    ended = Dir.mktmpdir do |dir|
+      with_blocked_write(:request, "<buffer>\n@type file\npath #{dir}\n</buffer>") do |plugin, release, _errors|
+        ended = !Thread.new { plugin.before_shutdown }.join(10).nil?
+        release << true
+        ended
+      end
+    end
+    assert_true ended, 'before_shutdown must end while the write runs'
+  end
+
+  data('a memory buffer' => ['memory', false], 'a file buffer' => ['file', true])
+  def test_secondary_uses_the_buffer_of_the_primary_output(data)
+    type, persistent = data
+    Dir.mktmpdir do |dir|
+      driver.configure(%[
+        index_name test
+        <buffer>
+          @type #{type}
+          path #{dir}
+        </buffer>
+        <secondary>
+          @type opensearch
+        </secondary>
+      ])
+      assert_equal persistent, driver.instance.secondary.persistent_buffer?
+    end
+  end
+
+  # `configure` retries requests too. That thread must not count as a running write.
+  def test_before_shutdown_ends_after_a_retry_outside_of_a_write
+    plugin = driver.configure("index_name test").instance
+    tries = 0
+    plugin.retry_operate(1) { raise Timeout::Error if (tries += 1) == 1 }
+    assert_not_nil Thread.new { plugin.before_shutdown }.join(10), 'before_shutdown must end'
+  end
+
+  def test_before_shutdown_does_not_wait_for_a_template_retry
+    ended = with_blocked_write(:template_retry) do |plugin, release, _errors|
+      ended = !Thread.new { plugin.before_shutdown }.join(10).nil?
+      release << true
+      ended
+    end
+    assert_true ended, 'before_shutdown must end while the template is retried'
+  end
+
+  # The failed records come back to this buffer, so a flush that ends only with an empty queue can run forever.
+  def test_before_shutdown_ends_while_records_fail_with_503
+    plugin = driver("index_name test\n<buffer>\nflush_mode immediate\nflush_thread_burst_interval 0.1\n</buffer>").instance
+    stub_opensearch_info
+    status = 503
+    entered = Queue.new
+    release = Queue.new
+    stub_request(:post, 'http://localhost:9200/_bulk').to_return do |_req|
+      entered << true
+      release.pop
+      item = {'_index' => 'test', 'status' => status}
+      item['error'] = {'type' => 'unavailable_shards_exception', 'reason' => 'test'} if status == 503
+      {:status => 200, :headers => {'Content-Type' => 'json'}, :body => {'errors' => status == 503, 'items' => [{'index' => item}]}.to_json}
+    end
+    router = flexmock('router')
+    router.should_receive(:emit_stream).and_return { |tag, es| plugin.emit_events(tag, es) }
+    plugin.define_singleton_method(:router) { router }
+    driver.run(default_tag: 'test', shutdown: false) { driver.feed('k' => '1') }
+    entered.pop
+    plugin.stop
+    before_shutdown = Thread.new { plugin.before_shutdown }
+    before_shutdown.join(0.5)
+    release.close
+    assert_not_nil before_shutdown.join(10), 'before_shutdown must end'
+  ensure
+    status = 201
+    before_shutdown&.join
+    driver.instance_shutdown
+  end
+
+  # Stops the plugin while the bulk request with the given number is blocked and a second chunk is in
+  # the queue. The earlier requests fail. The request rejects its record after `shutdown`, before
+  # Fluentd sets the router to nil. Returns the emitted records and the records in the file buffer.
+  def stop_during_request(number, retry_config, secondary = '')
+    Dir.mktmpdir do |dir|
+      plugin = driver(%[
+        index_name test
+        <buffer>
+          @type file
+          path #{dir}
+          flush_mode immediate
+          flush_thread_interval 0.05
+          retry_type periodic
+          retry_wait 0.2
+          retry_randomize false
+          #{retry_config}
+        </buffer>
+        #{secondary}
+      ]).instance
+      stub_opensearch_info
+      requests = 0
+      entered = Queue.new
+      release = Queue.new
+      stub_request(:post, 'http://localhost:9200/_bulk').to_return do |_req|
+        next {:status => 503} if (requests += 1) < number
+        entered << true
+        release.pop
+        item = {'index' => {'_index' => 'test', 'status' => 400, 'error' => {'type' => 'mapper_parsing_exception', 'reason' => 'bad'}}}
+        {:status => 200, :headers => {'Content-Type' => 'json'}, :body => {'errors' => true, 'items' => [item]}.to_json}
+      end
+      emitted = []
+      router = flexmock('router')
+      router.should_receive(:emit_error_event).and_return { |_tag, _time, record, _e| emitted << record['k'] }
+      [plugin, plugin.secondary].compact.each { |output| output.router = router }
+      plugin.under_plugin_development = false # Otherwise a failed write ends the flush thread.
+      driver.run(default_tag: 'test', flush: false, shutdown: false) do
+        driver.feed('k' => '1')
+        entered.pop
+        driver.feed('k' => '2')
+      end
+      plugin.stop
+      plugin.before_shutdown
+      plugin.shutdown
+      release.close
+      waiting_until = Time.now + 1
+      sleep 0.05 while emitted.empty? && Time.now < waiting_until
+      plugin.after_shutdown
+      buffered = Dir.glob("#{dir}/*.log").flat_map do |path|
+        File.open(path, 'rb') { |file| Fluent::MessagePackFactory.unpacker(file).each.map { |_time, record| record['k'] } }
+      end
+      [emitted, buffered.sort]
+    ensure
+      plugin&.close
+      plugin&.terminate
+    end
+  end
+
+  # The output that receives the failed records can be gone. Fluentd sends the chunk again after the restart.
+  def test_write_with_a_file_buffer_does_not_emit_after_shutdown
+    assert_equal [[], ['1', '2']], stop_during_request(1, 'retry_max_times 2')
+  end
+
+  # One more failure would make Fluentd drop all chunks in the queue.
+  data('the last retry' => [3, 'retry_max_times 2'],
+       'retry_max_times 0' => [1, 'retry_max_times 0'],
+       'a secondary' => [4, "retry_max_times 3\nretry_secondary_threshold 0.5", "<secondary>\n@type opensearch\nindex_name test\n</secondary>"])
+  def test_write_with_a_file_buffer_emits_after_shutdown_on_the_last_try(data)
+    assert_equal [['1'], ['2']], stop_during_request(*data)
   end
 
   def test_bulk_errors_are_matched_with_the_records_of_their_request_after_a_split

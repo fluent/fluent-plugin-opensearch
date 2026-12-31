@@ -32,11 +32,13 @@ module Fluent::Plugin
       @item_retry_count = 0
     end
 
-    # Let the running retries end before this output shuts down. An output that saves the records of
-    # @ERROR can miss them if it shuts down earlier. Do not wait in `stop`, because that delays the
-    # stop of the other plugins, and a blocked emit can need the stop of its output to end.
+    # With a persistent buffer, Fluentd sends the chunk again after the restart if a retry is
+    # interrupted, with the records that are already indexed. So let the running retries end. With
+    # a memory buffer, `super` waits for the whole write.
     def before_shutdown
-      sleep 0.05 until item_retries_finished?
+      if persistent_buffer?
+        sleep 0.05 until item_retries_finished?
+      end
       super
     end
 
@@ -180,6 +182,7 @@ module Fluent::Plugin
     end
 
     def write(chunk)
+      start_write
       data_stream_name = @data_stream_name
       data_stream_template_name = @data_stream_template_name
       host = nil
@@ -268,6 +271,8 @@ module Fluent::Plugin
       rescue => e
         raise RecoverableRequestFailure, "could not push logs to OpenSearch cluster (#{data_stream_name}): #{e.message}"
       end
+    ensure
+      end_write
     end
 
     # Data streams only accept `create`, so a 409 means a document with the same `_id` was

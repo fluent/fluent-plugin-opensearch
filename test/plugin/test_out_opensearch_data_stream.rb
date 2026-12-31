@@ -1,5 +1,6 @@
 require_relative '../helper'
 require 'date'
+require 'tmpdir'
 require 'fluent/test/helpers'
 require 'fluent/test/driver/output'
 require 'fluent/version'
@@ -1162,7 +1163,7 @@ class OpenSearchOutputDataStreamTest < Test::Unit::TestCase
 
   # Feeds records and answers each bulk request with the next response. The last response
   # repeats. Returns the messages in each bulk request, and the messages that go to @ERROR.
-  def run_with_bulk_responses(record_count, *responses, options: {}, wait: true)
+  def run_with_bulk_responses(record_count, *responses, options: {}, elements: [], wait: true, tag: 'test')
     stub_default
     requests = []
     stub_request(:post, "http://localhost:9200/foo/_bulk").with { |req|
@@ -1173,18 +1174,22 @@ class OpenSearchOutputDataStreamTest < Test::Unit::TestCase
         '@type' => OPENSEARCH_DATA_STREAM_TYPE,
         'data_stream_name' => 'foo',
         'data_stream_template_name' => 'foo_tpl'
-      }.merge(options)))
+      }.merge(options), elements))
     flexmock(d.instance).should_receive(:wait_for_item_retry).and_return(true) unless wait
     flexmock(d.instance.router).should_receive(:emit_stream).never
     errors = []
     flexmock(d.instance.router).should_receive(:emit_error_event).and_return { |_tag, _time, record, e|
       errors << [record['message'], e.message[/status \d+/]]
     }
-    yield d.instance, requests if block_given?
-    d.run(default_tag: 'test') do
+    stopping = yield d.instance, requests if block_given?
+    d.run(default_tag: tag, shutdown: false) do
       record_count.times { |i| d.feed(event_time, { 'message' => i }) }
     end
+    # The buffer must not be closed while a test still runs before_shutdown.
+    stopping.join if Thread === stopping # flexmock objects can answer true to is_a?
     [requests, errors]
+  ensure
+    d&.instance_shutdown
   end
 
   def test_bulk_error_retries_only_temporarily_failed_items
@@ -1296,12 +1301,15 @@ class OpenSearchOutputDataStreamTest < Test::Unit::TestCase
     assert_operator(Fluent::Clock.now - started, :<, 30)
   end
 
-  def test_bulk_error_before_shutdown_waits_for_the_retry
+  data('a memory buffer' => 'memory', 'a file buffer' => 'file')
+  def test_bulk_error_before_shutdown_waits_for_the_retry(buffer_type)
+    dir = Dir.mktmpdir
+    buffer = config_element('buffer', '', { '@type' => buffer_type, 'path' => dir })
     entered = Queue.new
     release = Queue.new
     plugin = nil
     stopping = nil
-    _, errors = run_with_bulk_responses(1, bulk_response(UNAVAILABLE_ITEM)) do |instance, _requests|
+    _, errors = run_with_bulk_responses(1, bulk_response(UNAVAILABLE_ITEM), elements: [buffer]) do |instance, _requests|
       plugin = instance
       flexmock(plugin).should_receive(:wait_for_item_retry).and_return { entered << true; release.pop; false }
       stopping = Thread.new do
@@ -1315,6 +1323,68 @@ class OpenSearchOutputDataStreamTest < Test::Unit::TestCase
     end
     assert_true stopping.value, 'before_shutdown must wait for the retry'
     assert_equal [[0, 'status 503']], errors
+  ensure
+    FileUtils.remove_entry(dir)
+  end
+
+  # The router is set to nil in after_shutdown, so before_shutdown must wait until every failed record is emitted.
+  data('a template request' => :template, 'a bulk request' => :request, 'the error events' => :emit)
+  def test_before_shutdown_waits_for(blocked_at)
+    entered = Queue.new
+    release = Queue.new
+    block = -> { entered << true; release.pop }
+    rejected = bulk_response(*[{ 'status' => 400, 'error' => { 'type' => 'mapper_parsing_exception' } }] * 2)
+    response = ->(_req) { block.call if blocked_at == :request; rejected }
+    stopping = nil
+    errors = []
+    run_with_bulk_responses(2, response, options: { 'data_stream_name' => 'fo${tag}' }, tag: 'o') do |plugin, _requests|
+      plugin.define_singleton_method(:create_index_template) { |*_args| block.call if blocked_at == :template }
+      router = flexmock('router')
+      router.should_receive(:emit_error_event).and_return do |_tag, _time, record, _e|
+        block.call if blocked_at == :emit && errors.empty?
+        errors << record['message']
+      end
+      plugin.define_singleton_method(:router) { router }
+      stopping = Thread.new do
+        entered.pop
+        before_shutdown = Thread.new { plugin.before_shutdown; errors.dup }
+        waited = before_shutdown.join(0.5).nil?
+        release << true
+        [waited, before_shutdown.value]
+      end
+    end
+    waited, emitted = stopping.value
+    assert_true waited, 'before_shutdown must wait for the write'
+    assert_equal [0, 1], emitted
+  end
+
+  def test_before_shutdown_does_not_wait_for_a_template_retry
+    entered = Queue.new
+    release = Queue.new
+    stopping = nil
+    run_with_bulk_responses(1, bulk_response(CREATED_ITEM), options: { 'data_stream_name' => 'fo${tag}' }, tag: 'o') do |plugin, _requests|
+      retrying = nil
+      plugin.define_singleton_method(:create_index_template) do |*_args|
+        retry_operate(1) do
+          if retrying.nil?
+            retrying = Thread.current
+            raise Timeout::Error
+          end
+        end
+      end
+      plugin.define_singleton_method(:sleep) do |seconds|
+        next super(seconds) unless Thread.current == retrying
+        entered << true
+        release.pop
+      end
+      stopping = Thread.new do
+        entered.pop
+        ended = !Thread.new { plugin.before_shutdown }.join(10).nil?
+        release << true
+        ended
+      end
+    end
+    assert_true stopping.value, 'before_shutdown must end while the template is retried'
   end
 
   def test_bulk_error_stop_does_not_wait_forever_for_a_blocked_error_event

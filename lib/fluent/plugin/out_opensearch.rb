@@ -63,6 +63,7 @@ module Fluent::Plugin
     class RecoverableRequestFailure < StandardError; end
     class UnrecoverableRequestFailure < Fluent::UnrecoverableError; end
     class RetryStreamEmitFailure < StandardError; end
+    class EmitAfterShutdownError < StandardError; end
 
     # MissingIdFieldError is raised for records that do not
     # include the field for the unique record identifier
@@ -228,6 +229,81 @@ module Fluent::Plugin
       super
       # `configure` already builds clients, so this cannot wait until then.
       @client_mutex = Mutex.new
+      @running_writes_mutex = Mutex.new
+      @running_writes = {}
+    end
+
+    # Let the running writes end before this output shuts down. Fluentd sets the router to nil after
+    # that, and an output that saves the records of @ERROR can shut down too. Do not wait in `stop`,
+    # because a blocked emit can need the stop of its output to end. Wait after `super`, which flushes
+    # the buffer, and only for the writes that run then, because the flush threads can start new ones
+    # until the output shuts down.
+    def before_shutdown
+      super
+      return if persistent_buffer?
+
+      writes = @running_writes_mutex.synchronize { @running_writes.values }
+      sleep 0.05 until @running_writes_mutex.synchronize { (@running_writes.values & writes).empty? }
+      # Another output can send its failed records to this one during the wait.
+      flush_buffered_chunks if @flush_at_shutdown
+    end
+
+    # Unlike force_flush, do not flush the chunks that arrive later. The records that fail with an
+    # error like 503 come back to this buffer, so that might never end.
+    def flush_buffered_chunks
+      return unless @buffer_config.flush_thread_count > 0
+
+      @buffer.enqueue_all(true)
+      chunks = @buffer.queue.dup
+      while !@retry && chunks.any? { |chunk| @buffer.queue.include?(chunk) }
+        submit_flush_once
+        sleep @buffer_config.flush_thread_burst_interval
+      end
+    end
+
+    # Other outputs with a memory buffer can wait long at shutdown. After this output shuts down, the
+    # records that it emits can be lost there. A persistent buffer can keep the chunk, so do not emit
+    # them. Let the write fail once the router is gone, as if nothing had waited.
+    def router
+      return super if !shutdown? || !persistent_buffer? || last_try?
+
+      sleep 0.05 while super
+      raise EmitAfterShutdownError, "cannot emit records because this output has shut down"
+    end
+
+    # One more failure would reach the retry limit, and Fluentd would drop the whole queue.
+    def last_try?
+      output = as_secondary ? @primary_instance : self
+      config = output.buffer_config
+      retry_state = output.retry
+      return false if config.retry_forever
+      return true if config.retry_max_times && (retry_state ? retry_state.steps + 1 : 0) >= config.retry_max_times
+
+      !retry_state.nil? && retry_state.next_time >= retry_state.timeout_at
+    end
+
+    # A persistent buffer keeps the chunk of an interrupted write, and Fluentd sends it again after
+    # the restart.
+    def persistent_buffer?
+      buffer = as_secondary ? @primary_instance.buffer : @buffer
+      buffer.persistent?
+    end
+
+    def start_write
+      @running_writes_mutex.synchronize { @running_writes[Thread.current] = Object.new }
+    end
+
+    def end_write
+      @running_writes_mutex.synchronize { @running_writes.delete(Thread.current) }
+    end
+
+    # before_shutdown must not wait for the time between the retries of a template, because it can be
+    # many minutes, and the other outputs would shut down only after it.
+    def wait_for_retry(seconds)
+      running = end_write
+      sleep seconds
+    ensure
+      start_write if running
     end
 
     ######################################################################################################
@@ -1000,6 +1076,7 @@ module Fluent::Plugin
     end
 
     def write(chunk)
+      start_write
       bulk_message = Hash.new { |h,k| h[k] = '' }
       # The positions in the chunk of the records in each request, so the
       # items of a response are matched with the records sent in it.
@@ -1064,6 +1141,8 @@ module Fluent::Plugin
         send_bulk(msgs, tag, chunk, bulk_message_positions[info].size, extracted_values, info, bulk_message_positions[info]) unless msgs.empty?
         msgs.clear
       end
+    ensure
+      end_write
     end
 
     def target_index_affinity_enabled?()

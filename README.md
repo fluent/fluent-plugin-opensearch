@@ -1124,6 +1124,8 @@ When using the followin configuration, OpenSearch plugin will cut error events o
 emit_error_label_event false
 ```
 
+When Fluentd stops, an output with a memory buffer waits for the writes that are running, so that their failed records still reach the `@ERROR` label. Some other outputs flush their buffers only after that. The stop takes longer when OpenSearch is slow to respond (see [request_timeout](#request_timeout)), or when an output or a filter in `@ERROR` is slow. With a file buffer, `opensearch_data_stream` waits only for the item retries that are running. Fluentd sends the chunks of other interrupted writes again after the restart, including the records that are already indexed.
+
 ### verify_os_version_at_startup
 
 Because OpenSearch plugin will ought to change behavior each of OpenSearch major versions.
