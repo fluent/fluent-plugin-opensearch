@@ -4808,6 +4808,20 @@ class OpenSearchOutputTest < Test::Unit::TestCase
     driver.instance_shutdown
   end
 
+  data('the output never started' => false, 'no flush thread started' => true)
+  def test_flush_buffered_chunks_ends_without_flush_threads(start)
+    plugin = driver.configure("index_name test").instance
+    if start
+      plugin.define_singleton_method(:thread_create) { |*| raise ThreadError, "can't create Thread" }
+      assert_raise(ThreadError) { plugin.start }
+    end
+    plugin.emit_events('test', Fluent::OneEventStream.new(event_time, {'k' => '1'}))
+    flush = Thread.new { plugin.flush_buffered_chunks }
+    assert_not_nil flush.join(5), 'flush_buffered_chunks must end'
+  ensure
+    flush&.kill
+  end
+
   # Stops the plugin while the bulk request with the given number is blocked and a second chunk is in
   # the queue. The earlier requests fail. The request rejects its record after `shutdown`, before
   # Fluentd sets the router to nil. Returns the emitted records and the records in the file buffer.
